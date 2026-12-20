@@ -3232,6 +3232,58 @@ public class ControlRegression extends SequenceEditRegression {
         chord((int)r(0x6810,2)); check("leaving",r(RM,1)==0); w(0x6a70,1,0); liftPads();
         println("PASS rhythm stage 3: chains in turn, key 29 at the end of the pattern, the limits, unused members, pad 3 copies");
     }
+    // L steps of a mask over S clock steps: clock step j sounds when a step
+    // k set in the mask has j*L <= k*S < (j+1)*L.  Written out, not run
+    // through the firmware's loop, so the two can disagree.
+    static String spread(long mask,int l,int s2) {
+        StringBuilder out=new StringBuilder();
+        for(int j=0;j<s2;j++) { boolean hit=false;
+            for(int k=0;k<l;k++) if(((mask>>k)&1)!=0&&(long)j*l<=(long)k*s2&&(long)k*s2<(long)(j+1)*l) hit=true;
+            out.append(hit?'x':'.'); }
+        return out.toString();
+    }
+    // Stage 4: key 27 sets a slot's span, the clock steps its length is
+    // laid over.
+    void rhythmSpan() throws Exception {
+        rhythmFixture(1,4,9); enterRhythm();
+        slot(0,13,0x1fff); w(0x6d08,1,0x80); w(RM+9,1,0);
+        touchOn(26); tapKey(15); touchOff(26);
+        check("key 27 held with key 16: span 16, the Euclidean bit kept",r(0x6d08,1)==0x90&&r(RM+9,1)==1&&slotMask(0)==0x1fff&&slotLength(0)==13);
+        w(0x6150,2,0); String got=gate(16), want=spread(0x1fff,13,16);
+        check("13 steps over 16 clock steps, each on the clock step it falls in: "+got,got.equals(want)&&got.equals("xxxxx.xxxx.xxxx."));
+        got=gate(16); check("and round again at the span's end: "+got,got.equals(want));
+        got=beats(16); check("and the arp, beat by beat: "+got,got.equals(want));
+        slot(0,4,0x5); w(0x6d08,1,0); touchOn(26); tapKey(7); touchOff(26);
+        w(0x6150,2,0); got=gate(16); check("x.x. over 8: "+got,got.equals("x...x...x...x..."));
+        touchOn(26); tapKey(1); touchOff(26);
+        w(0x6150,2,0); got=gate(4); check("x.x. over 2, two steps to a clock step: "+got,got.equals("xxxx"));
+        slot(0,4,0x2); w(0x6150,2,0); got=gate(4); check(".x.. over 2: "+got,got.equals("x.x."));
+        slot(0,5,0x13); touchOn(26); tapKey(6); touchOff(26);
+        w(0x6150,2,0); got=gate(14); want=spread(0x13,5,7);
+        check("xx..x over 7: "+got,got.equals(want+want));
+        touchOn(26); tapKey(4); touchOff(26);
+        w(0x6150,2,0); got=gate(10); check("a span equal to the length plays as none: "+got,got.equals("xx..xxx..x"));
+        // The span's end is the wrap the chain hands on at.
+        slot(0,4,0x5); slot(1,2,0x3); w(0x6d08,1,6); w(0x6d09,1,0);
+        touchOn(27); tapKey(1); touchOff(27);
+        w(0x6150,2,0); w(RM+5,1,0); w(RM+0xf,1,0); w(RM+0x10,1,0);
+        got=gate(14); check("chained: slot 1 over 6, then slot 2, then slot 1: "+got,got.equals("x..x.."+"xx"+"x..x.."));
+        // A span shortened under the step playing starts it again.
+        touchOn(27); tapKey(0); touchOff(27); w(RM+5,1,0); w(RM+0xf,1,0); w(RM+0x10,1,0);
+        w(0x6150,2,5); w(0x6d08,1,3); got=gate(3); check("a span cut below the step: from its start: "+got,got.equals(spread(0x5,4,3))&&got.equals("xx."));
+        // Pad 3's copy carries the span.
+        touchOn(28); tapKey(0); touchOff(28); w(0x6d08,1,0x8b); w(RM+9,1,0);
+        pressPad(2); controlScan(); liftPads();
+        check("pad 3 copies the span with the slot",r(0x6d09,1)==0x8b&&r(RM+4,1)==1);
+        // The pads still turn and the hits still spread with a span set.
+        slot(1,8,0x1); w(0x6d09,1,0x0c);
+        pressPad(3); controlScan(); liftPads();
+        check("pad 4 turns a slot with a span",slotMask(1)==0x2&&r(0x6d09,1)==0x0c);
+        touchOn(25); tapKey(1); touchOff(25);
+        check("key 26 spreads hits and keeps the span",slotMask(1)==0x11&&r(0x6d09,1)==0x8c);
+        chord((int)r(0x6810,2)); check("leaving",r(RM,1)==0); w(0x6a70,1,0); liftPads();
+        println("PASS rhythm stage 4: spans over and under the length, round again, the arp by the beat, chains at the span's end, copies, turns");
+    }
     // With the option off the mode cannot be reached, and the selector and
     // the note-on are the ones from before.
     void rhythmOff() throws Exception {
@@ -5582,7 +5634,7 @@ public class ControlRegression extends SequenceEditRegression {
         "reloadedRotation","gainPairOff","randomOctaveFloor","blendClampOnce","blendCarriedOffset",
         "rebaseSentinel","midiUnderTheFloor","auditionPin","presetDegreesRounded","glideCeiling","padFlipLands","floorAnchorHandover","transposedFloorAnchor",
         "padOctaveMode","midiPressure","seqChordDip","latchStateDip","seqHoldDip","presetEditDip","latchSaveDip","seqBareUnderPad4","knob4TrnDip",
-        "rhythmUnused","rhythmEntry","rhythmKeys","rhythmEdits","rhythmEuclid","rhythmChain","rhythmOff"};
+        "rhythmUnused","rhythmEntry","rhythmKeys","rhythmEdits","rhythmEuclid","rhythmChain","rhythmSpan","rhythmOff"};
     String knob2="spacing";
     // The mirror as this run's configuration booted it: the settings record
     // laid for it, or the image's own defaults.  Where a check used to read
@@ -5621,7 +5673,7 @@ public class ControlRegression extends SequenceEditRegression {
             case "retainedStartup": return lean?null:"needs the lean switches off";
             case "quantizedRhythm": return gridRhythm?null:"needs knob 2 on quantized";
             case "swingRhythm": return knob2.equals("swing")?null:"needs knob 2 on swing";
-            case "rhythmUnused": case "rhythmEntry": case "rhythmKeys": case "rhythmEdits": case "rhythmEuclid": case "rhythmChain":
+            case "rhythmUnused": case "rhythmEntry": case "rhythmKeys": case "rhythmEdits": case "rhythmEuclid": case "rhythmChain": case "rhythmSpan":
                 return r(0x6d34,1)!=0&&!lean?null:"needs the rhythm editor and the latching arp";
             case "rhythmOff": return r(0x6d34,1)==0?null:"needs the rhythm editor off";
             case "patternGate": return knob2.equals("patterns")?null:"needs knob 2 on patterns";

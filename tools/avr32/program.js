@@ -105,7 +105,7 @@ function assembleProgram() {
         var rmBoot = 0x80024600, rmSel = 0x80024620, rmLib = 0x80024640;
         var rmKey = 0x80024700, rmEdit = 0x80024740, rmScan = 0x80024860, rmGate = 0x80024a80;
         var rmAct = 0x80024b80, rmPads = 0x80024d80, rmRot = 0x80024f10, rmLoad = 0x80024fa0;
-        var rmChain = 0x80024fe0, rmEnd = 0x800250f0;
+        var rmChain = 0x80024fe0, rmSpan = 0x800250f0, rmEnd = 0x80025160;
         var arpSelector = block("rhythm_select") ? rmSel : kbSel;
 
         // The settings caves (docs/PLAN-SETTINGS.md, docs/PLAN-SETTINGS-2.md)
@@ -15849,6 +15849,7 @@ function assembleProgram() {
         // mode starts the strip's pulse lamp flashing.
         var gUnused = rmGate + 0x40, gHave = rmGate + 0x50, gA = rmGate + 0x60, gB = rmGate + 0x70;
         var gHit = rmGate + 0x80, gH2 = rmGate + 0x90, gRest = rmGate + 0xa0, gPool = rmGate + 0xa8;
+        var gSpan = rmGate + 0xb4;
         begin(rmGate);
         emit("STM --SP,R0,R1,R2,R7,LR");
         emit("MOV R7,SP");
@@ -15878,6 +15879,8 @@ function assembleProgram() {
         emit("ST.H R10[0x0],R8");
         emit(StringFormat("RJMP 0x%x", gHit));
         padTo(gHave);
+        emit(StringFormat("RJMP 0x%x", gSpan));
+        padTo(gHave + 2);
         emit("MOV R10,0x6150");
         emit("LD.UH R8,R10[0x0]");      // this step
         emit("CP.W R8,R9");
@@ -15913,6 +15916,21 @@ function assembleProgram() {
         padTo(gPool);
         word(kbK1);                     // knob1_dispatch: the blend, the zones, or the factory selector
         word(rmChain + 0x58);           // rhythm_next
+        word(rmSpan);                   // rhythm_span
+        // A span set on the slot: rhythm_span answers the step.
+        padTo(gSpan);
+        emit("MOV R10,0x6d08");
+        emit("ADD R10,R8");
+        emit("LD.UB R10,R10[0x0]");
+        emit("BFEXTU R10,R10,0x0,0x5"); // the span, 0 for none
+        emit("CP.W R10,0x0");
+        emit(StringFormat("BR{eq} 0x%x", gHave + 2));
+        emit("MOV R12,R2");
+        emit("MOV R11,R9");
+        emit(StringFormat("MCALL PC[0x%x]", gPool + 8));
+        emit("CP.W R12,0x0");
+        emit(StringFormat("BR{ne} 0x%x", gHit));
+        emit(StringFormat("RJMP 0x%x", gRest));
         finish("rhythm_gate", rmAct);
 
         // rhythm_act: one edit.  R12 = the key, 0..23; R11 = the parameter
@@ -15932,7 +15950,7 @@ function assembleProgram() {
         var aF2 = rmAct + 0x12c, aF3 = rmAct + 0x138, aF4 = rmAct + 0x14c, aYes = rmAct + 0x158;
         var aNone = rmAct + 0x160, aOut = rmAct + 0x164, aUse = rmAct + 0x168, aU1 = rmAct + 0x188;
         var aU2 = rmAct + 0x198, aPool = rmAct + 0x1a0, aChain = rmAct + 0x1c0;
-        var aC1 = rmAct + 0x1d0, aC2 = rmAct + 0x1e0;
+        var aC1 = rmAct + 0x1d0, aC2 = rmAct + 0x1e0, aSpan = rmAct + 0x1e8;
         begin(rmAct);
         emit("STM --SP,R0,R1,R2,R3,R4,R5,R6,R7,LR");
         emit("MOV R7,SP");
@@ -15951,8 +15969,10 @@ function assembleProgram() {
         emit(StringFormat("BR{eq} 0x%x", aHits));
         emit("CP.W R1,0x1b");
         emit(StringFormat("BR{eq} 0x%x", aChain));
+        emit("CP.W R1,0x1a");
+        emit(StringFormat("BR{eq} 0x%x", aSpan));
         emit("CP.W R1,0x0");
-        emit(StringFormat("BR{ne} 0x%x", aNone));  // 27: a later stage
+        emit(StringFormat("BR{ne} 0x%x", aNone));
         emit("CP.W R0,0x10");
         emit(StringFormat("BR{ge} 0x%x", aNone));
         padTo(aStep);
@@ -16108,6 +16128,17 @@ function assembleProgram() {
         padTo(aC2);
         emit("MOV R10,R2");
         emit(StringFormat("MCALL PC[0x%x]", aPool + 28));    // chain set
+        emit(StringFormat("RJMP 0x%x", aYes));
+        // Key 27 held: the span, the key's number of clock steps, in the
+        // low five bits of the slot's byte.
+        padTo(aSpan);
+        emit("LD.UB R8,R4[0x0]");
+        emit("BFEXTU R8,R8,0x5,0x3");
+        emit("LSL R8,0x5");             // the byte's top three bits kept
+        emit("MOV R9,R0");
+        emit("SUB R9,-0x1");
+        emit("OR R8,R9");
+        emit("ST.B R4[0x0],R8");
         emit(StringFormat("RJMP 0x%x", aYes));
         finish("rhythm_act", rmPads);
 
@@ -16481,7 +16512,66 @@ function assembleProgram() {
         word(libMput);
         word(chGet);
         word(chSet);
-        finish("rhythm_chain", rmEnd);
+        finish("rhythm_chain", rmSpan);
+
+        // rhythm_span: a slot of L steps over a span of S clock steps.  The
+        // step cell at 0x6150 counts clock steps, 0..S-1; pattern step k
+        // falls on clock step floor(k * S / L), so a clock step sounds when
+        // a step set in the mask has j * L <= k * S < (j + 1) * L.  With S
+        // above L some clock steps fall between pattern steps and rest; with
+        // S below L a clock step sounds if any of the pattern steps on it is
+        // set.  Steps land on the clock, divided or not: the grid is the
+        // clock's own, nothing is timed between its steps.  The wrap is at
+        // the span's end and goes through rhythm_next, as the gate's does.
+        //   R12 = the mask, R11 = L, R10 = S: R12 = 1 for a hit, 0 a rest.
+        var spA = rmSpan + 0x18, spB = rmSpan + 0x2a, spLoop = rmSpan + 0x38;
+        var spNext = rmSpan + 0x4a, spRest = rmSpan + 0x54, spHit = rmSpan + 0x58, spOut = rmSpan + 0x5a;
+        var spPool = rmSpan + 0x60;
+        begin(rmSpan);
+        emit("STM --SP,R0,R1,R2,R3,R4,R7,LR");
+        emit("MOV R0,R12");             // the mask
+        emit("MOV R1,R11");             // L
+        emit("MOV R4,0x6150");
+        emit("LD.UH R2,R4[0x0]");       // j, this clock step
+        emit("CP.W R2,R10");
+        emit(StringFormat("BR{lt} 0x%x", spA));
+        emit("MOV R2,0x0");             // a span shortened under it
+        padTo(spA);
+        emit("MUL R3,R2,R1");           // lo = j * L
+        emit("SUB R2,-0x1");
+        emit("CP.W R2,R10");
+        emit(StringFormat("BR{lt} 0x%x", spB));
+        emit("MOV R2,0x0");             // the wrap: the next slot plays next
+        emit(StringFormat("MCALL PC[0x%x]", spPool));
+        padTo(spB);
+        emit("ST.H R4[0x0],R2");
+        emit("MOV LR,R3");
+        emit("ADD LR,R1");              // hi = lo + L
+        emit("MOV R2,0x0");             // k * S
+        emit("MOV R12,R1");             // L steps to look at
+        padTo(spLoop);
+        emit("CP.W R2,R3");
+        emit(StringFormat("BR{lt} 0x%x", spNext));
+        emit("CP.W R2,LR");
+        emit(StringFormat("BR{ge} 0x%x", spRest));
+        emit("BFEXTU R8,R0,0x0,0x1");
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{ne} 0x%x", spHit));
+        padTo(spNext);
+        emit("LSR R0,0x1");
+        emit("ADD R2,R10");
+        emit("SUB R12,0x1");
+        emit(StringFormat("BR{ne} 0x%x", spLoop));
+        padTo(spRest);
+        emit("MOV R12,0x0");
+        emit(StringFormat("RJMP 0x%x", spOut));
+        padTo(spHit);
+        emit("MOV R12,0x1");
+        padTo(spOut);
+        emit("LDM SP++,R0,R1,R2,R3,R4,R7,PC");
+        padTo(spPool);
+        word(rmChain + 0x58);           // rhythm_next
+        finish("rhythm_span", rmEnd);
         }        rhythmCaves();
 
         // Tuning applier and tables.  Selector lives at RAM 0x6090 - see the

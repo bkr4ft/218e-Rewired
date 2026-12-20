@@ -236,7 +236,7 @@ version        = "3.3.1"
 # The image this configuration is expected to produce.  tools/test.py --golden
 # rebuilds and compares against it, so any unintended change in the assembly,
 # the generated tables or the patch set shows up as a test failure.
-golden_sha256  = "5e0fc4690e58453826f991905dcdfa31ac83acf69d2e20e355c117f110f56523"
+golden_sha256  = "f34e82fe12bc3079ef006f175f3c3e6961cdb2874a9c322e3ed3055b015cd0d2"
 
 
 [tools]
