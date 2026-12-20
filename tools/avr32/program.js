@@ -105,7 +105,7 @@ function assembleProgram() {
         var rmBoot = 0x80024600, rmSel = 0x80024620, rmLib = 0x80024640;
         var rmKey = 0x80024700, rmEdit = 0x80024740, rmScan = 0x80024860, rmGate = 0x80024a80;
         var rmAct = 0x80024b80, rmPads = 0x80024d80, rmRot = 0x80024f10, rmLoad = 0x80024fa0;
-        var rmEnd = 0x80024fe0;
+        var rmChain = 0x80024fe0, rmEnd = 0x800250f0;
         var arpSelector = block("rhythm_select") ? rmSel : kbSel;
 
         // The settings caves (docs/PLAN-SETTINGS.md, docs/PLAN-SETTINGS-2.md)
@@ -15871,9 +15871,8 @@ function assembleProgram() {
         emit("CP.W R2,0x0");
         emit(StringFormat("BR{ne} 0x%x", gHave));
         padTo(gUnused);
-        // Unused: the slot asked for takes over now, from its first step.
-        emit("LD.UB R8,R1[0x4]");
-        emit("ST.B R1[0x5],R8");
+        // Unused: the next slot takes over now, from its first step.
+        emit(StringFormat("MCALL PC[0x%x]", gPool + 4));     // rhythm_next
         emit("MOV R8,0x0");
         emit("MOV R10,0x6150");
         emit("ST.H R10[0x0],R8");
@@ -15889,9 +15888,8 @@ function assembleProgram() {
         emit("SUB R12,-0x1");
         emit("CP.W R12,R9");
         emit(StringFormat("BR{lt} 0x%x", gB));
-        emit("MOV R12,0x0");            // the wrap: the slot asked for plays next
-        emit("LD.UB R11,R1[0x4]");
-        emit("ST.B R1[0x5],R11");
+        emit("MOV R12,0x0");            // the wrap: the next slot plays next
+        emit(StringFormat("MCALL PC[0x%x]", gPool + 4));     // rhythm_next
         padTo(gB);
         emit("ST.H R10[0x0],R12");
         emit("LSR R2,R2,R8");           // this step's bit, at bit 0
@@ -15914,6 +15912,7 @@ function assembleProgram() {
         emit("LDM SP++,R0,R1,R2,R7,PC");
         padTo(gPool);
         word(kbK1);                     // knob1_dispatch: the blend, the zones, or the factory selector
+        word(rmChain + 0x58);           // rhythm_next
         finish("rhythm_gate", rmAct);
 
         // rhythm_act: one edit.  R12 = the key, 0..23; R11 = the parameter
@@ -15932,7 +15931,8 @@ function assembleProgram() {
         var aLen = rmAct + 0xb0, aD = rmAct + 0xf8, aFound = rmAct + 0x118, aF1 = rmAct + 0x124;
         var aF2 = rmAct + 0x12c, aF3 = rmAct + 0x138, aF4 = rmAct + 0x14c, aYes = rmAct + 0x158;
         var aNone = rmAct + 0x160, aOut = rmAct + 0x164, aUse = rmAct + 0x168, aU1 = rmAct + 0x188;
-        var aU2 = rmAct + 0x198, aPool = rmAct + 0x1a0;
+        var aU2 = rmAct + 0x198, aPool = rmAct + 0x1a0, aChain = rmAct + 0x1c0;
+        var aC1 = rmAct + 0x1d0, aC2 = rmAct + 0x1e0;
         begin(rmAct);
         emit("STM --SP,R0,R1,R2,R3,R4,R5,R6,R7,LR");
         emit("MOV R7,SP");
@@ -15949,8 +15949,10 @@ function assembleProgram() {
         emit(StringFormat("BR{eq} 0x%x", aLen));
         emit("CP.W R1,0x19");
         emit(StringFormat("BR{eq} 0x%x", aHits));
+        emit("CP.W R1,0x1b");
+        emit(StringFormat("BR{eq} 0x%x", aChain));
         emit("CP.W R1,0x0");
-        emit(StringFormat("BR{ne} 0x%x", aNone));  // 27 and 28: later stages
+        emit(StringFormat("BR{ne} 0x%x", aNone));  // 27: a later stage
         emit("CP.W R0,0x10");
         emit(StringFormat("BR{ge} 0x%x", aNone));
         padTo(aStep);
@@ -16085,6 +16087,28 @@ function assembleProgram() {
         word(libPopc);
         word(libEuclid);
         word(libRotr);
+        word(rmChain + 0x28);           // rhythm_chain's set
+        // Key 28 held: the chain, the key's number of slots from this one,
+        // sixteen at most and none past slot 32.  Slots 25-32 have no chain.
+        padTo(aChain);
+        emit("CP.W R2,0x18");
+        emit(StringFormat("BR{ge} 0x%x", aNone));
+        emit("MOV R12,R0");
+        emit("SUB R12,-0x1");
+        emit("CP.W R12,0x10");
+        emit(StringFormat("BR{le} 0x%x", aC1));
+        emit("MOV R12,0x10");
+        padTo(aC1);
+        emit("MOV R8,0x0");
+        emit("SUB R8,R2");
+        emit("SUB R8,-0x20");           // 32 - slot
+        emit("CP.W R12,R8");
+        emit(StringFormat("BR{le} 0x%x", aC2));
+        emit("MOV R12,R8");
+        padTo(aC2);
+        emit("MOV R10,R2");
+        emit(StringFormat("MCALL PC[0x%x]", aPool + 28));    // chain set
+        emit(StringFormat("RJMP 0x%x", aYes));
         finish("rhythm_act", rmPads);
 
         // rhythm_pads: once a scan in the mode, from rhythm_scan, with R12 =
@@ -16104,7 +16128,7 @@ function assembleProgram() {
         var pC1 = rmPads + 0xa8, pC2 = rmPads + 0xac, pStrip = rmPads + 0xb4, pTouch = rmPads + 0xc8;
         var pDrag = rmPads + 0xe4, pD1 = rmPads + 0xe8, pD2 = rmPads + 0x100, pD3 = rmPads + 0x118;
         var pLed = rmPads + 0x11c, pL2 = rmPads + 0x13c, pDrop = rmPads + 0x154, pExit = rmPads + 0x15c;
-        var pOut = rmPads + 0x174, pPool = rmPads + 0x178;
+        var pOut = rmPads + 0x174, pCopy = rmPads + 0x178, pPool = rmPads + 0x180;
         begin(rmPads);
         emit("STM --SP,R0,R1,R2,R3,R4,R7,LR");
         emit("MOV R7,SP");
@@ -16127,6 +16151,8 @@ function assembleProgram() {
         emit(StringFormat("BR{eq} 0x%x", pRotR));
         emit("CP.W R2,0x2");
         emit(StringFormat("BR{eq} 0x%x", pClear));
+        emit("CP.W R2,0x4");
+        emit(StringFormat("BR{eq} 0x%x", pCopy));
         emit(StringFormat("RJMP 0x%x", pStrip));
         padTo(pHeld);
         emit("OR R2,R0");
@@ -16239,10 +16265,14 @@ function assembleProgram() {
         emit(StringFormat("MCALL PC[0x%x]", pPool + 8));     // led_clear
         padTo(pOut);
         emit("LDM SP++,R0,R1,R2,R3,R4,R7,PC");
+        padTo(pCopy);
+        emit(StringFormat("MCALL PC[0x%x]", pPool + 12));    // rhythm_chain's copy
+        emit(StringFormat("RJMP 0x%x", pStrip));
         padTo(pPool);
         word(rmRot);
         word(0x80006808);              // led_set(ch)
         word(0x800068cc);              // led_clear(ch)
+        word(rmChain + 0xa8);           // rhythm_chain's copy
         finish("rhythm_pads", rmRot);
 
         // rhythm_rot: R12 = 0 turns the slot being edited one step earlier,
@@ -16324,7 +16354,134 @@ function assembleProgram() {
         padTo(rmLoad + 0x34);
         word(sctEntry);                 // settings_copy_top
         word(0x8001f000);              // settings_copy
-        finish("rhythm_load", rmEnd);
+        finish("rhythm_load", rmChain);
+
+        // rhythm_chain: slots played one after another.  A slot's chain is
+        // how many slots play from it, itself first, each for its own
+        // length, then round again: 1..16, kept as chain - 1 in a nibble of
+        // the record's reserved run at 0x014, staged at 0x6a94 + slot / 2,
+        // the low nibble for an even slot.  Slots 25-32 have none and chain
+        // 1.  RAM: 0x6d6f the member playing, counted from the head; 0x6d70
+        // the head, the slot whose chain is playing.
+        //   get   R10 = slot: R12 = its chain.  Spends R8, R9.
+        //   set   R12 = chain, R10 = slot below 24.  Spends R8, R9, R11, R12.
+        //   next  at a wrap, or at once from an unused slot: a slot asked
+        //         for by key 29 or pad 3 starts its chain from its head;
+        //         otherwise the chain moves on a member, round to the head
+        //         after its last or slot 32.  Keeps every register.
+        //   copy  pad 3: the slot being edited into the next one - steps,
+        //         length, its byte at 0x6d08, its chain - and the next one
+        //         selected.  Not past slot 24.  Keeps R0..R7.
+        var chGet = rmChain, chCalc = rmChain + 0x08, chLo = rmChain + 0x20;
+        var chSet = rmChain + 0x28, chSLo = rmChain + 0x48, chSSt = rmChain + 0x50;
+        var chNext = rmChain + 0x58, chSame = rmChain + 0x78, chChk = rmChain + 0x84, chPut = rmChain + 0x90;
+        var chCopy = rmChain + 0xa8, chCOut = rmChain + 0xf8, chPool = rmChain + 0xfc;
+        begin(chGet);
+        emit("CP.W R10,0x18");
+        emit(StringFormat("BR{lt} 0x%x", chCalc));
+        emit("MOV R12,0x1");
+        emit("MOV PC,LR");
+        padTo(chCalc);
+        emit("MOV R8,R10");
+        emit("LSR R8,0x1");
+        emit("MOV R9,0x6a94");
+        emit("ADD R9,R8");
+        emit("LD.UB R12,R9[0x0]");
+        emit("BFEXTU R8,R10,0x0,0x1");
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{eq} 0x%x", chLo));
+        emit("LSR R12,0x4");
+        padTo(chLo);
+        emit("BFEXTU R12,R12,0x0,0x4");
+        emit("SUB R12,-0x1");
+        emit("MOV PC,LR");
+        padTo(chSet);
+        emit("SUB R12,0x1");
+        emit("MOV R8,R10");
+        emit("LSR R8,0x1");
+        emit("MOV R9,0x6a94");
+        emit("ADD R9,R8");
+        emit("LD.UB R11,R9[0x0]");
+        emit("BFEXTU R8,R10,0x0,0x1");
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{eq} 0x%x", chSLo));
+        emit("BFEXTU R11,R11,0x0,0x4"); // an odd slot: the high nibble
+        emit("LSL R12,0x4");
+        emit("OR R11,R12");
+        emit(StringFormat("RJMP 0x%x", chSSt));
+        padTo(chSLo);
+        emit("BFEXTU R11,R11,0x4,0x4"); // an even slot: the low nibble
+        emit("LSL R11,0x4");
+        emit("OR R11,R12");
+        padTo(chSSt);
+        emit("ST.B R9[0x0],R11");
+        emit("MOV PC,LR");
+        padTo(chNext);
+        emit("STM --SP,R7,R8,R9,R10,R11,R12,LR");
+        emit("MOV R9,0x6d60");
+        emit("LD.UB R8,R9[0x4]");       // the slot asked for
+        emit("LD.UB R10,R9[0x10]");     // the head playing
+        emit("LD.UB R11,R9[0xf]");      // the member playing
+        emit("CP.W R8,R10");
+        emit(StringFormat("BR{eq} 0x%x", chSame));
+        emit("MOV R10,R8");             // a new chain, from its head
+        emit("MOV R11,0x0");
+        emit(StringFormat("RJMP 0x%x", chPut));
+        padTo(chSame);
+        emit("SUB R11,-0x1");
+        emit(StringFormat("MCALL PC[0x%x]", chPool + 8));    // get
+        emit("CP.W R11,R12");
+        emit(StringFormat("BR{lt} 0x%x", chChk));
+        emit("MOV R11,0x0");
+        padTo(chChk);
+        emit("MOV R8,R10");
+        emit("ADD R8,R11");
+        emit("CP.W R8,0x20");
+        emit(StringFormat("BR{lt} 0x%x", chPut));
+        emit("MOV R11,0x0");            // never past slot 32
+        padTo(chPut);
+        emit("MOV R9,0x6d60");
+        emit("ST.B R9[0x10],R10");
+        emit("ST.B R9[0xf],R11");
+        emit("ADD R10,R11");
+        emit("ST.B R9[0x5],R10");       // the slot playing
+        emit("LDM SP++,R7,R8,R9,R10,R11,R12,PC");
+        padTo(chCopy);
+        emit("STM --SP,R0,R1,R2,R7,LR");
+        emit("MOV R1,0x6d60");
+        emit("LD.UB R0,R1[0x4]");       // this slot
+        emit("CP.W R0,0x17");
+        emit(StringFormat("BR{ge} 0x%x", chCOut));
+        emit("MOV R2,R0");
+        emit("SUB R2,-0x1");            // the next
+        emit("MOV R10,R0");
+        emit(StringFormat("MCALL PC[0x%x]", chPool));        // mget
+        emit("MOV R10,R2");
+        emit(StringFormat("MCALL PC[0x%x]", chPool + 4));    // mput
+        emit("MOV R8,0x6a28");
+        emit("ADD R9,R8,R0 << 0x1");
+        emit("LD.UH R10,R9[0x0]");
+        emit("ADD R9,R8,R2 << 0x1");
+        emit("ST.H R9[0x0],R10");       // the length
+        emit("MOV R8,0x6d08");
+        emit("ADD R9,R8,R0 << 0x0");
+        emit("LD.UB R10,R9[0x0]");
+        emit("ST.B R9[0x1],R10");       // the slot's byte
+        emit("MOV R10,R0");
+        emit(StringFormat("MCALL PC[0x%x]", chPool + 8));    // get
+        emit("MOV R10,R2");
+        emit(StringFormat("MCALL PC[0x%x]", chPool + 12));   // set
+        emit("ST.B R1[0x4],R2");        // the next slot is the one edited
+        emit("MOV R8,0x1");
+        emit("ST.B R1[0x9],R8");
+        padTo(chCOut);
+        emit("LDM SP++,R0,R1,R2,R7,PC");
+        padTo(chPool);
+        word(libMget);
+        word(libMput);
+        word(chGet);
+        word(chSet);
+        finish("rhythm_chain", rmEnd);
         }        rhythmCaves();
 
         // Tuning applier and tables.  Selector lives at RAM 0x6090 - see the

@@ -220,7 +220,7 @@ the mirror. The NRPN state sits at `0x6a68`, the loader's state at
 
 The two reserved runs of the record are not in the mirror: they live in
 the commit's staging itself, at `0x6a94..0x6a9f` and `0x6d08..0x6d27`, where
-the rhythm editor keeps each slot's byte. A commit writes them as they
+the rhythm editor keeps each slot's chain and byte. A commit writes them as they
 stand (it zeroed them before), `settings_defaults` zeroes them, and the
 reload copies them out of the record it loads. Load does not bound them,
 and no NRPN reaches them.

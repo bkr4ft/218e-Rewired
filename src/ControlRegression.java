@@ -3188,6 +3188,50 @@ public class ControlRegression extends SequenceEditRegression {
         check("an unused slot does not turn and the bank stays unchanged",slotMask(0)==0&&slotLength(0)==0&&r(RM+9,1)==0);
         println("PASS rhythm stage 2: hits spread and spread again, turns by pads and strip, taps, two pads idle, the hit lamp");
     }
+    // A slot's chain: chain - 1 in a nibble at 0x6a94 + slot / 2, the low
+    // one for an even slot.
+    int chainOf(int slot) { long b=r(0x6a94+slot/2,1); return (int)((slot%2==0?b:b>>4)&0xf)+1; }
+    // Stage 3: key 28 chains slots, key 29 starts a new chain at the end of
+    // the pattern playing, pad 3 copies a slot into the next.
+    void rhythmChain() throws Exception {
+        rhythmFixture(1,4,9); enterRhythm();
+        slot(0,4,0x1); slot(1,2,0x3); slot(2,3,0x0); w(RM+9,1,0);
+        check("every slot boots a chain of one",chainOf(0)==1&&chainOf(1)==1&&chainOf(23)==1);
+        touchOn(27); tapKey(2); touchOff(27);
+        check("key 28 held with key 3: slot 1 chains three",chainOf(0)==3&&chainOf(1)==1&&r(RM+9,1)==1);
+        w(0x6150,2,0); String got=gate(13);
+        check("slots 1, 2 and 3 play in turn, each its own length, then slot 1 again: "+got,got.equals("x..."+"xx"+"..."+"x..."));
+        // Key 29 mid-chain: the pattern playing finishes, then the new
+        // slot's chain starts from its head.
+        slot(5,2,0x2); w(0x6150,2,0); w(RM+5,1,0); w(RM+0xf,1,0); w(RM+0x10,1,0);
+        got=gate(2); touchOn(28); tapKey(5); touchOff(28); got+=gate(6);
+        check("key 29 mid-pattern: slot 1 finishes, then slot 6: "+got,got.equals("x."+".."+".x.x")&&r(RM+5,1)==5&&r(RM+0x10,1)==5);
+        touchOn(28); tapKey(0); touchOff(28);
+        got=gate(2); got+=gate(4);
+        check("and key 29 back to slot 1 starts its chain from the head: "+got,got.equals(".x"+"x...")&&r(RM+0x10,1)==0);
+        got=gate(2); check("which goes on to slot 2, then hands on to slot 3: "+got,got.equals("xx")&&r(RM+5,1)==2&&r(RM+0xf,1)==2&&r(RM+0x10,1)==0);
+        // The limits: sixteen at most, none past slot 32, none from 25 up.
+        touchOn(27); tapKey(19); touchOff(27); check("key 28 with key 20: sixteen at most",chainOf(0)==16);
+        touchOn(28); tapKey(23); touchOff(28); touchOn(27); tapKey(15); touchOff(27);
+        check("slot 24 chains nine at most, to slot 32",chainOf(23)==9&&chainOf(22)==1);
+        // An unused slot in a chain sounds one step and hands on.
+        touchOn(28); tapKey(0); touchOff(28); touchOn(27); tapKey(1); touchOff(27);
+        slot(1,0,0); w(0x6150,2,0); w(RM+5,1,0); w(RM+0xf,1,0); w(RM+0x10,1,0);
+        got=gate(9); check("an unused member: one step, then the head again: "+got,got.equals("x..."+"x"+"x..."));
+        // Pad 3 copies the slot being edited into the next and selects it.
+        touchOn(28); tapKey(2); touchOff(28);
+        slot(2,3,0x5); w(0x6d08+2,1,0x80); touchOn(27); tapKey(1); touchOff(27); w(RM+9,1,0);
+        pressPad(2); controlScan(); check("pad 3 waits for the lift",slotLength(3)==0&&r(RM+4,1)==2);
+        liftPads();
+        check("pad 3 tapped: slot 3 copied into slot 4 - steps, length, Euclidean bit, chain - and slot 4 selected",
+            slotMask(3)==0x5&&slotLength(3)==3&&r(0x6d08+3,1)==0x80&&chainOf(3)==2&&r(RM+4,1)==3&&r(RM+9,1)==1);
+        check("slot 3 unchanged",slotMask(2)==0x5&&slotLength(2)==3&&chainOf(2)==2);
+        touchOn(28); tapKey(23); touchOff(28); w(RM+9,1,0); slot(23,4,0x9);
+        pressPad(2); controlScan(); liftPads();
+        check("slot 24 is the last pad 3 copies into",r(RM+4,1)==23&&slotLength(24)==0&&r(RM+9,1)==0);
+        chord((int)r(0x6810,2)); check("leaving",r(RM,1)==0); w(0x6a70,1,0); liftPads();
+        println("PASS rhythm stage 3: chains in turn, key 29 at the end of the pattern, the limits, unused members, pad 3 copies");
+    }
     // With the option off the mode cannot be reached, and the selector and
     // the note-on are the ones from before.
     void rhythmOff() throws Exception {
@@ -5538,7 +5582,7 @@ public class ControlRegression extends SequenceEditRegression {
         "reloadedRotation","gainPairOff","randomOctaveFloor","blendClampOnce","blendCarriedOffset",
         "rebaseSentinel","midiUnderTheFloor","auditionPin","presetDegreesRounded","glideCeiling","padFlipLands","floorAnchorHandover","transposedFloorAnchor",
         "padOctaveMode","midiPressure","seqChordDip","latchStateDip","seqHoldDip","presetEditDip","latchSaveDip","seqBareUnderPad4","knob4TrnDip",
-        "rhythmUnused","rhythmEntry","rhythmKeys","rhythmEdits","rhythmEuclid","rhythmOff"};
+        "rhythmUnused","rhythmEntry","rhythmKeys","rhythmEdits","rhythmEuclid","rhythmChain","rhythmOff"};
     String knob2="spacing";
     // The mirror as this run's configuration booted it: the settings record
     // laid for it, or the image's own defaults.  Where a check used to read
@@ -5577,7 +5621,7 @@ public class ControlRegression extends SequenceEditRegression {
             case "retainedStartup": return lean?null:"needs the lean switches off";
             case "quantizedRhythm": return gridRhythm?null:"needs knob 2 on quantized";
             case "swingRhythm": return knob2.equals("swing")?null:"needs knob 2 on swing";
-            case "rhythmUnused": case "rhythmEntry": case "rhythmKeys": case "rhythmEdits": case "rhythmEuclid":
+            case "rhythmUnused": case "rhythmEntry": case "rhythmKeys": case "rhythmEdits": case "rhythmEuclid": case "rhythmChain":
                 return r(0x6d34,1)!=0&&!lean?null:"needs the rhythm editor and the latching arp";
             case "rhythmOff": return r(0x6d34,1)==0?null:"needs the rhythm editor off";
             case "patternGate": return knob2.equals("patterns")?null:"needs knob 2 on patterns";
