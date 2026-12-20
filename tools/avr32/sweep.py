@@ -289,9 +289,10 @@ def audit_call_pools(image_path) -> list[str]:
 # settings_commit keeping the record's reserved runs, settings_defaults
 # zeroing them.
 # And again for stage 3: rhythm_chain behind the gate's wrap.
+# And again for stage 4: rhythm_span behind the gate.
 # Both assemblers must verify this pin.
 EXPECTED = {
-    "historical_config": "5d5c91de2609bce2944e9948ac2365b8e24c06e773d8bf60beed770c278817bc",
+    "historical_config": "92b690e1d2ae9ad340cc54df0643235b151a7a3f822654fd35edbee3782c5e82",
 }
 
 

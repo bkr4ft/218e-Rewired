@@ -4,10 +4,12 @@ Option cell 28, `rhythm_mode`, live byte `0x6d34`. A Keen Model 220 style
 pattern editor: the arpeggiator's rhythm is drawn on the keys instead of in
 the builder page's grid, and is independent of the notes held.
 
-Status (stage 3, branch `rhythm-chain`): steps, length and slot (stage 1);
+Status (stage 4, branch `rhythm-span`): steps, length and slot (stage 1);
 Euclidean hits, turning the pattern with pads 1 and 4 and the strip, pads
 that act on the tap, and the hit lamp (stage 2); chains of slots and pad 3's
-copy (stage 3). Key 27 (span) is still reserved. Everything below is tested in emulation; nothing yet on an
+copy (stage 3); spans laid on the clock's own steps (stage 4). The span
+places steps on the clock grid; spacing steps evenly *between* clock steps
+by the millisecond timer is not built (see **Span** below). Everything below is tested in emulation; nothing yet on an
 instrument.
 
 ## Playing it
@@ -20,7 +22,7 @@ instrument.
 | Key 26 held + key 1-24 | Hits: that many hits (at most the length) spread as evenly as they go over the length, the first on step 1. The slot is Euclidean from then on |
 | Key 28 held + key 1-16 | Chain: that many slots play one after another from this one, itself first, each for its own length, then round again. 1 is no chain. At most 16, and never past slot 32 |
 | Key 29 held + key 1-24 | Slot to edit, 1-24. Its chain starts, from this slot, when the pattern playing wraps |
-| Key 27 | Reserved: span (polyrhythm) |
+| Key 27 held + key 1-24 | Span: the slot's length is laid over that many clock steps. Set it equal to the length for plain playback |
 | Pad 1, tapped | Turn the pattern one step earlier: step 1 goes round to the last step |
 | Pad 4, tapped | Turn the pattern one step later |
 | Pad 2, tapped | Clear the slot being edited: no steps, its length kept |
@@ -68,6 +70,34 @@ silent steps. Rests do not advance the arp's note order, as with knob 2's
 pattern bank. The sequencer's selector goes through the same dispatcher, as
 it does for knob 2 on patterns.
 
+## Span
+
+A slot of length L with span S plays its L steps over S clock steps, then
+wraps (and a chain hands on) at the span's end. Pattern step k falls on
+clock step floor(k * S / L); a clock step sounds when a step set in the
+mask falls on it. With the clock divider the clock steps are the divided
+ones, since the gate is asked once per arp step whatever drives it.
+
+- **S above L** spreads the steps out: some clock steps fall between pattern
+  steps and rest. 13 steps over 16 sound `xxxxx.xxxx.xxxx.` when all 13 are
+  set: the 13 land on the sixteenths nearest their even places, not on
+  evenly spaced times.
+- **S below L** squeezes them: several steps share a clock step, which
+  sounds if any of them is set. `x.x.` over 2 is `xx`.
+- **S equal to L** is plain playback.
+
+What is *not* built is the version the design asked for, where 13 steps
+over a bar of 16 sound at 16/13 of a clock step apart, between the clock's
+steps. That needs an arp step fired by the millisecond timer, not by a
+clock edge, and so a second way into the beat path: the claim, the pitch
+store and DAC settle, the deadline, and the divider's gate-off threshold at
+`0x625e`, all of which are built around one beat per accepted edge
+(docs/CLOCK.md). The timer itself (1 kHz, so steps within 1 ms of their even
+place) and the acquired period (`0x6244..`) are there; what is missing is a
+synthetic beat that goes through the same claim and settle as a real one
+and that the clock suite can hold to the same bounds. Until it is, a span
+puts steps on the clock grid only, and nothing in the clock path changed.
+
 ## What a slot keeps
 
 The mask and the length are the settings record's pattern bank
@@ -77,7 +107,7 @@ they stand in staging instead of as zeros:
 
 | Record | Staged at | What |
 |---|---|---|
-| `0x288..0x2a7` | `0x6d08 + slot` | one byte a slot: bit 7 set while the slot is Euclidean; bits 0..6 zero (kept for later stages) |
+| `0x288..0x2a7` | `0x6d08 + slot` | one byte a slot: bit 7 set while the slot is Euclidean; bits 0..4 the span, 0 for none; bits 5, 6 zero |
 | `0x014..0x01f` | `0x6a94..0x6a9f` | the chains of slots 1-24, chain - 1 in a nibble each: slot n's in byte n / 2, the low nibble for an even n (counting from 0) |
 
 The number of hits is not stored: it is the steps the slot has. Neither is
@@ -110,6 +140,10 @@ a drawn slot (the next length change keeps the steps and clears the bit).
 | `rhythm_rot` | `0x80024f10` | turns the slot being edited one step either way |
 | `rhythm_load` | `0x80024fa0` | settings_reload's pool word: settings_copy_top, then the reserved runs out of the record |
 | `rhythm_chain` | `0x80024fe0` | a slot's chain, get and set; the next slot at a wrap; pad 3's copy |
+| `rhythm_span` | `0x800250f0` | a step of a slot with a span: which clock step, whether it sounds, the wrap |
+
+With a span set the step cell `0x6150` counts clock steps, 0..S-1,
+instead of pattern steps.
 
 RAM `0x6d60`, zeroed at every boot: +0 mode, +1 hold fired, +2 hold count
 (halfword), +4 slot edited, +5 slot playing, +6 frozen pad, +7 pad standing
@@ -137,7 +171,12 @@ and the lamp's countdown in and out of the mode. `rhythmChain` covers a
 chain of three playing in turn each at its own length, key 29 mid-pattern
 waiting for the wrap and starting the new chain from its head, the limits
 (16, slot 32, none from 25), an unused member, and pad 3's copy on the lift
-up to slot 24. `SettingsRegression`
+up to slot 24. `rhythmSpan` covers spans above, below and equal to the
+length against a model written out in the test, the arp by the beat under
+an external clock, the wrap twice, a chain handing on at the span's end, a
+span cut below the step playing, and the span kept through pad 3's copy,
+a turn and a spread of hits. The clock suite runs unchanged: the span
+touches only the gate's answer. `SettingsRegression`
 (`tools/test_persistence.py`) commits the reserved runs, power-cycles,
 and checks `0x3f01` and `0x3f02` (`rhythmKeeps`), and that rhythm_boot
 zeroes its 32 bytes. `0x80005b6a` sets the touch flag at state+0x239 and
