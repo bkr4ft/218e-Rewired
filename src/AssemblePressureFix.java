@@ -362,8 +362,10 @@ public class AssemblePressureFix extends GhidraScript {
         // Rhythm edit mode (option cell 28, live byte 0x6d34): with it on
         // the selector goes through rhythm_select first, so the slot that
         // key 29 picked gates the arp whatever knob 2 does.
-        long rmBoot = 0x80024600L, rmSel = 0x80024620L, rmGate = 0x80024640L;
-        long rmKey = 0x80024700L, rmEdit = 0x80024740L, rmScan = 0x80024860L, rmEnd = 0x80024a80L;
+        long rmBoot = 0x80024600L, rmSel = 0x80024620L, rmLib = 0x80024640L;
+        long rmKey = 0x80024700L, rmEdit = 0x80024740L, rmScan = 0x80024860L, rmGate = 0x80024a80L;
+        long rmAct = 0x80024b80L, rmPads = 0x80024d80L, rmRot = 0x80024f10L, rmLoad = 0x80024fa0L;
+        long rmEnd = 0x80024fe0L;
         long arpSelector = block("rhythm_select") ? rmSel : kbSel;
 
         // The settings caves (docs/PLAN-SETTINGS.md, docs/PLAN-SETTINGS-2.md)
@@ -11192,6 +11194,23 @@ public class AssemblePressureFix extends GhidraScript {
             emit(String.format("MOV R10,0x%x", patterns));
             emit("MCALL PC[0x8001f2f4]");
         }
+        // The record's reserved runs, as staged for a commit: the rhythm
+        // editor keeps each slot's byte at 0x6d08 and they are part of the
+        // image's own settings, all zero.
+        emit("MOV R8,0x0");
+        emit("MOV R10,0x6a94");         // record 0x014..0x01f
+        emit("ST.W R10[0x0],R8");
+        emit("ST.W R10[0x4],R8");
+        emit("ST.W R10[0x8],R8");
+        emit("MOV R10,0x6d08");         // record 0x288..0x2a7
+        emit("ST.W R10[0x0],R8");
+        emit("ST.W R10[0x4],R8");
+        emit("ST.W R10[0x8],R8");
+        emit("ST.W R10[0xc],R8");
+        emit("ST.W R10[0x10],R8");
+        emit("ST.W R10[0x14],R8");
+        emit("ST.W R10[0x18],R8");
+        emit("ST.W R10[0x1c],R8");
         padTo(0x8001f2d8L);
         emit("LDM SP++,R7,PC");
         padTo(0x8001f2e0L);
@@ -11231,7 +11250,9 @@ public class AssemblePressureFix extends GhidraScript {
         emit("LDM SP++,R0,R7,PC");
         padTo(0x8001f338L);
         word(0x8001f150L); // settings_newest
-        word(sctEntry);    // settings_copy_top: settings_copy, then entry 79 if the record left it unset
+        // rhythm_load: settings_copy_top, then the record's reserved runs
+        // that carry what the rhythm editor keeps of each slot.
+        word(block("rhythm_load") ? rmLoad : sctEntry);
         finish("settings_reload", 0x8001f340L);
 
         // Where a parameter lives.  R12 = the 14-bit NRPN parameter number;
@@ -11855,17 +11876,25 @@ public class AssemblePressureFix extends GhidraScript {
         emit("MOV R8,0x6814");          // the period as it stands: number cell 10
         emit("LD.UH R8,R8[0x0]");
         emit("ST.H R0[0x12],R8");
-        emit("MOV R8,0x0");
-        emit("ST.W R0[0x14],R8");
-        emit("ST.W R0[0x18],R8");
-        emit("ST.W R0[0x1c],R8");
-        emit("MOV R9,0x6d08");          // the reserved tail, 0x288..0x2a7
-        emit("MOV R10,0x7");
-        padTo(cmTail);
-        emit("ST.W R9[0x0],R8");
-        emit("SUB R9,-0x4");
-        emit("SUB R10,0x1");
-        emit(String.format("BR{ge} 0x%x", cmTail));
+        // The reserved runs, 0x014..0x01f and 0x288..0x2a7, go as they
+        // stand in staging: settings_defaults zeroes them and rhythm_load
+        // fills them from the record loaded, and between the two only the
+        // rhythm editor writes them (docs/RHYTHM.md).  A build without the
+        // editor zeroes them here, as every commit did before.
+        if (!block("rhythm_load")) {
+            emit("MOV R8,0x0");
+            emit("ST.W R0[0x14],R8");
+            emit("ST.W R0[0x18],R8");
+            emit("ST.W R0[0x1c],R8");
+            emit("MOV R9,0x6d08");      // the reserved tail, 0x288..0x2a7
+            emit("MOV R10,0x7");
+            padTo(cmTail);
+            emit("ST.W R9[0x0],R8");
+            emit("SUB R9,-0x4");
+            emit("SUB R10,0x1");
+            emit(String.format("BR{ge} 0x%x", cmTail));
+        }
+        padTo(cmTail + 0x8);
         emit("MOV R12,0x6aa0");
         emit("MOV R11,0x6800");
         emit("MOV R10,0x134");
@@ -15629,7 +15658,7 @@ public class AssemblePressureFix extends GhidraScript {
         }; // end padOctaveCaves
         padOctaveCaves.go();
 
-        // Rhythm edit mode, stage 1 (option cell 28, live byte 0x6d34).
+        // Rhythm edit mode (option cell 28, live byte 0x6d34).
         //
         // Hold pads 1 and 3 together - and no other pad - for
         // chord_hold_scans scans, the same second the sequencer's pad 4 hold
@@ -15646,11 +15675,17 @@ public class AssemblePressureFix extends GhidraScript {
         // In the mode the keys play nothing.  A press reaches rhythm_edit in
         // place of the note-on: keys 1-16 toggle that step of the slot being
         // edited; with key 25 under a finger a key 1-24 sets the length,
-        // with key 29 under a finger a key 1-24 picks the slot.  Keys 26-28
-        // are kept for hits, span and chain.  Pad 2 clears the slot.  The
-        // pads' selection is frozen at the one standing before the chord,
-        // as seq_chord freezes it, and pad 1 and 3 blink.  Leaving commits
-        // the settings mirror, which holds the bank, when anything changed.
+        // with key 26 the hits, spread evenly over the length, with key 29
+        // the slot.  Keys 27 and 28 are kept for span and chain.  A pad
+        // tapped alone acts when it is let go: pad 1 turns the pattern one
+        // step earlier, pad 4 one step later, pad 2 clears it; two pads
+        // together do nothing, and neither the latch's pads 2 + 3 hold nor
+        // the sequencer's pad 4 hold can count.  A drag along the strip
+        // turns the pattern one step per sixteenth of its travel.  The pads'
+        // selection is frozen at the one standing before the chord, as
+        // seq_chord freezes it; pads 1 and 3 blink, and the strip's pulse
+        // lamp flashes on every hit.  Leaving commits the settings mirror,
+        // which holds the bank, when anything changed.
         //
         // The slot that plays changes only when the playing pattern wraps,
         // so a new slot lands on the bar; an unused slot (length 0) plays
@@ -15659,9 +15694,24 @@ public class AssemblePressureFix extends GhidraScript {
         // RAM at 0x6d60: +0 the mode, +1 the hold has fired, +2 the hold
         // count (halfword), +4 the slot being edited, +5 the slot playing,
         // +6 the frozen pad, +7 the pad standing while no pad is held,
-        // +8 last scan's level of pad 2, +9 the bank changed.  Zeroed at
-        // every boot by rhythm_boot.
+        // +8 last scan's level of pad 2, +9 the bank changed, +0xa the pads
+        // held since the last time none was, as bits, +0xb the strip is
+        // being dragged, +0xc where the drag last turned the pattern
+        // (halfword), +0xe the hit lamp's countdown, in scans.  Zeroed at
+        // every boot by rhythm_boot, 0x6d60..0x6d7f.
+        //
+        // What a slot keeps besides its mask and length rides in the parts
+        // of the settings record that were reserved, so a commit carries it
+        // and a load brings it back: the 32 bytes at record 0x288, staged at
+        // 0x6d08 + slot, one per slot - bit 7 set while the slot is
+        // Euclidean, so a new length spreads its hits again.  The commit
+        // leaves those staging bytes as they are, settings_defaults zeroes
+        // them and rhythm_load copies them out of the record the boot
+        // loads.  How many hits and how far they are turned is not kept: the
+        // hits are the steps set, and the turn is the smallest one that
+        // matches the mask, found again when the length changes.
         Emitter rhythmCaves = () -> {
+        int flashScans = 8;             // the hit lamp: 40 ms at the 5 ms scan
         // rhythm_boot: in seq_restart_init's pool word, ahead of
         // seq_restart_clear, which it tail-calls.  A leaf, R8..R10 spent,
         // as seq_restart_clear's own contract.
@@ -15672,6 +15722,10 @@ public class AssemblePressureFix extends GhidraScript {
         emit("ST.W R9[0x4],R8");
         emit("ST.W R9[0x8],R8");
         emit("ST.W R9[0xc],R8");
+        emit("ST.W R9[0x10],R8");
+        emit("ST.W R9[0x14],R8");
+        emit("ST.W R9[0x18],R8");
+        emit("ST.W R9[0x1c],R8");
         emit(String.format("LDDPC R8,0x%x", rmBoot + 0x1c));
         emit("MOV PC,R8");
         padTo(rmBoot + 0x1c);
@@ -15695,87 +15749,109 @@ public class AssemblePressureFix extends GhidraScript {
         padTo(rmSel + 0x18);
         word(rmGate);                   // rhythm_gate
         word(kbSel);                    // knob_selector_dispatch
-        finish("rhythm_select", rmGate);
+        finish("rhythm_select", rmLib);
 
-        // rhythm_gate: arp_pattern_gate's rule on the slot playing.  R12 =
-        // the selector's argument; answers the selector's key, or -1 for a
-        // rest, which the caller already treats as nothing held.  The step
-        // cell at 0x6150 is the pattern gate's; the two never run together.
-        // A slot with length 0 is unused and every step sounds; so is one of
-        // 32 steps with an empty mask, which is slot 1 of every image built
-        // without a pattern bank, and which arp_pattern_gate plays whole too:
-        // read as a silent bar it kept the arp silent from the first boot.
-        // Any other empty mask is a silent bar, and rhythm_edit and
-        // rhythm_scan keep a slot they empty off 32 steps.
-        long gUnused = rmGate + 0x38, gHave = rmGate + 0x50, gA = rmGate + 0x5c, gB = rmGate + 0x74;
-        long gShr = rmGate + 0x80, gBit = rmGate + 0x88, gHit = rmGate + 0x94;
-        long gRest = rmGate + 0xa0, gPool = rmGate + 0xb8;
-        begin(rmGate);
-        emit("STM --SP,R0,R1,R2,R7,LR");
-        emit("MOV R7,SP");
-        emit("MOV R0,R12");             // the caller's argument
-        emit("MOV R1,0x6d60");
-        emit("LD.UB R8,R1[0x5]");       // the slot playing
-        emit("MOV R10,0x69a8");         // the bank, in the settings mirror
-        emit("ADD R10,R10,R8 << 0x2");
-        emit("LD.UH R2,R10[0x0]");
-        emit("LD.UH R11,R10[0x2]");
-        emit("LSL R11,0x10");
-        emit("OR R2,R11");              // the 32 steps
-        emit("MOV R10,0x6a28");         // the lengths
-        emit("ADD R10,R10,R8 << 0x1");
-        emit("LD.UH R9,R10[0x0]");
-        emit("CP.W R9,0x0");
-        emit(String.format("BR{eq} 0x%x", gUnused));
-        emit("CP.W R9,0x20");
-        emit(String.format("BR{ne} 0x%x", gHave));
-        emit("CP.W R2,0x0");
-        emit(String.format("BR{ne} 0x%x", gHave));
-        padTo(gUnused);
-        // Unused: the slot asked for takes over now, from its first step.
-        emit("LD.UB R8,R1[0x4]");
-        emit("ST.B R1[0x5],R8");
+        // rhythm_lib: leaves on one slot's 32 steps.  A mask is "clean" when
+        // no bit at or above its length is set.  Each answers R12, keeps
+        // R10 and everything below R8, and spends R8, R9 and nothing else.
+        // L, the length, is 1..32 wherever one is taken.
+        //   lmask  R10 = L: the low L bits set
+        //   mget   R10 = slot: its mask, out of the two halfwords, low first
+        //   mput   R12 = mask, R10 = slot: back into them
+        //   popc   R12 = a clean mask: how many steps it sets 
+        //   euclid R11 = hits, R10 = L: the hits spread evenly, the first
+        //          on step 1 - step i sounds when (i * hits) mod L < hits,
+        //          Bjorklund's pattern or one of its turns.  Keeps R11.
+        //   rotr   R12 = a clean mask, R10 = L: every step one later, the
+        //          last coming round to step 1
+        //   rotl   the same one earlier, step 1 going round to the last
+        long libLmask = rmLib, libMget = rmLib + 0x10, libMput = rmLib + 0x24;
+        long libPopc = rmLib + 0x38, libPopcL = libPopc + 0x2, libPopcD = libPopc + 0x10;
+        long libEuclid = rmLib + 0x4c, libEuL = libEuclid + 0x10, libEuS1 = libEuclid + 0x18;
+        long libEuS2 = libEuclid + 0x20, libEuEnd = libEuclid + 0x28;
+        long libRotr = rmLib + 0x78, libRotl = rmLib + 0x98;
+        // 32 - L as 0 - L + 32: a MOV of 32 reads as a walk over the keys
+        // to tools/test.py, which counts them.
+        begin(libLmask);
         emit("MOV R8,0x0");
-        emit("MOV R10,0x6150");
-        emit("ST.H R10[0x0],R8");
-        emit(String.format("RJMP 0x%x", gHit));
-        padTo(gHave);
-        emit("MOV R10,0x6150");
-        emit("LD.UH R8,R10[0x0]");      // this step
-        emit("CP.W R8,R9");
-        emit(String.format("BR{lt} 0x%x", gA));
-        emit("MOV R8,0x0");             // a length shortened under it
-        padTo(gA);
-        emit("MOV R12,R8");
-        emit("SUB R12,-0x1");
-        emit("CP.W R12,R9");
-        emit(String.format("BR{lt} 0x%x", gB));
-        emit("MOV R12,0x0");            // the wrap: the slot asked for plays next
-        emit("LD.UB R11,R1[0x4]");
-        emit("ST.B R1[0x5],R11");
-        padTo(gB);
-        emit("ST.H R10[0x0],R12");
-        emit("CP.W R8,0x0");
-        emit(String.format("BR{eq} 0x%x", gBit));
-        padTo(gShr);
-        emit("LSR R2,0x1");
-        emit("SUB R8,0x1");
-        emit(String.format("BR{gt} 0x%x", gShr));
-        padTo(gBit);
-        emit("BFEXTU R2,R2,0x0,0x1");
-        emit("CP.W R2,0x0");
-        emit(String.format("BR{eq} 0x%x", gRest));
-        padTo(gHit);
-        emit("MOV R12,R0");             // a hit: the selector answers
-        emit(String.format("MCALL PC[0x%x]", gPool));
-        emit("LDM SP++,R0,R1,R2,R7,PC");
-        padTo(gRest);
+        emit("SUB R8,R10");
+        emit("SUB R8,-0x20");
+        emit("MOV R12,-0x1");
+        emit("LSR R12,R12,R8");
+        emit("MOV PC,LR");
+        padTo(libMget);
+        emit("MOV R8,0x69a8");          // the bank, in the settings mirror
+        emit("ADD R8,R8,R10 << 0x2");
+        emit("LD.UH R12,R8[0x0]");
+        emit("LD.UH R9,R8[0x2]");
+        emit("LSL R9,0x10");
+        emit("OR R12,R9");
+        emit("MOV PC,LR");
+        padTo(libMput);
+        emit("MOV R8,0x69a8");
+        emit("ADD R8,R8,R10 << 0x2");
+        emit("ST.H R8[0x0],R12");
+        emit("MOV R9,R12");
+        emit("LSR R9,0x10");
+        emit("ST.H R8[0x2],R9");
+        emit("MOV PC,LR");
+        padTo(libPopc);
+        emit("MOV R9,0x0");
+        padTo(libPopcL);
+        emit("CP.W R12,0x0");
+        emit(String.format("BR{eq} 0x%x", libPopcD));
+        emit("BFEXTU R8,R12,0x0,0x1");
+        emit("ADD R9,R8");
+        emit("LSR R12,0x1");
+        emit(String.format("RJMP 0x%x", libPopcL));
+        padTo(libPopcD);
+        emit("MOV R12,R9");
+        emit("MOV PC,LR");
+        padTo(libEuclid);
+        emit("STM --SP,R0,R1,R2,R7,LR");
         emit("MOV R12,0x0");
-        emit("SUB R12,0x1");            // a rest
+        emit("MOV R0,0x0");             // (i * hits) mod L, kept as a running sum
+        emit("MOV R1,0x1");             // step i's bit
+        emit("MOV R2,R10");             // steps to go
+        emit("CP.W R2,0x0");
+        emit(String.format("BR{eq} 0x%x", libEuEnd));
+        padTo(libEuL);
+        emit("CP.W R0,R11");
+        emit(String.format("BR{ge} 0x%x", libEuS1));
+        emit("OR R12,R1");
+        padTo(libEuS1);
+        emit("ADD R0,R11");
+        emit("CP.W R0,R10");
+        emit(String.format("BR{lt} 0x%x", libEuS2));
+        emit("SUB R0,R10");
+        padTo(libEuS2);
+        emit("LSL R1,0x1");
+        emit("SUB R2,0x1");
+        emit(String.format("BR{ne} 0x%x", libEuL));
+        padTo(libEuEnd);
         emit("LDM SP++,R0,R1,R2,R7,PC");
-        padTo(gPool);
-        word(kbK1);                     // knob1_dispatch: the blend, the zones, or the factory selector
-        finish("rhythm_gate", rmKey);
+        padTo(libRotr);
+        emit("MOV R9,R10");
+        emit("SUB R9,0x1");
+        emit("LSR R9,R12,R9");          // the last step, at bit 0
+        emit("LSL R12,0x1");
+        emit("OR R12,R9");
+        emit("MOV R8,0x0");
+        emit("SUB R8,R10");
+        emit("SUB R8,-0x20");
+        emit("MOV R9,-0x1");
+        emit("LSR R9,R9,R8");
+        emit("AND R12,R9");             // the last step's old bit, gone past L
+        emit("MOV PC,LR");
+        padTo(libRotl);
+        emit("BFEXTU R9,R12,0x0,0x1");  // step 1
+        emit("LSR R12,0x1");
+        emit("MOV R8,R10");
+        emit("SUB R8,0x1");
+        emit("LSL R9,R9,R8");           // to the last step
+        emit("OR R12,R9");
+        emit("MOV PC,LR");
+        finish("rhythm_lib", rmKey);
 
         // rhythm_key: the note-on pool word.  In the mode a press goes to
         // rhythm_edit and no further - no note, no held count, no latch
@@ -15820,12 +15896,10 @@ public class AssemblePressureFix extends GhidraScript {
         // rhythm_edit: R12 = the key pressed, 0..28.  Which parameter key
         // is under a finger comes from the factory's touch flags
         // (state+0x239, 29 bytes), which follow fingers and nothing else, so
-        // a key whose press was swallowed still reads as held.  Keeps R10
-        // to R12; R8 and R9 are rhythm_key's.
+        // a key whose press was swallowed still reads as held.  rhythm_act
+        // does the edit.  Keeps R10 to R12; R8 and R9 are rhythm_key's.
         long eLoop = rmEdit + 0x20, eNext = rmEdit + 0x40, ePdone = rmEdit + 0x48;
-        long eT1 = rmEdit + 0x88, eSh = rmEdit + 0x98, eShd = rmEdit + 0xa4;
-        long eInit = rmEdit + 0x78, eParam = rmEdit + 0xb0, eP2 = rmEdit + 0xc8, eDirty = rmEdit + 0xd8;
-        long eMark = rmEdit + 0xfc, eOut = rmEdit + 0x104;
+        long eDirty = rmEdit + 0x60, eMark = rmEdit + 0x84, eOut = rmEdit + 0x8c, ePool = rmEdit + 0x90;
         begin(rmEdit);
         emit("STM --SP,R0,R1,R2,R7,R10,R11,R12,LR");
         emit("MOV R7,SP");
@@ -15850,67 +15924,16 @@ public class AssemblePressureFix extends GhidraScript {
         padTo(ePdone);
         emit("CP.W R0,0x18");
         emit(String.format("BR{ge} 0x%x", eOut));   // keys 25-29 themselves enter nothing
-        emit("LD.UB R9,R1[0x4]");       // the slot being edited
-        emit("CP.W R2,0x0");
-        emit(String.format("BR{ne} 0x%x", eParam));
-        // A step: keys 1-16.  An unused slot - length 0, or 32 steps with an
-        // empty mask - becomes 16 empty steps first.
-        emit("CP.W R0,0x10");
-        emit(String.format("BR{ge} 0x%x", eOut));
-        emit("MOV R10,0x6a28");
-        emit("ADD R10,R10,R9 << 0x1");
-        emit("MOV R11,0x69a8");
-        emit("ADD R11,R11,R9 << 0x2");
-        emit("LD.UH R8,R10[0x0]");
-        emit("CP.W R8,0x0");
-        emit(String.format("BR{eq} 0x%x", eInit));
-        emit("CP.W R8,0x20");
-        emit(String.format("BR{ne} 0x%x", eT1));
-        emit("LD.W R8,R11[0x0]");
-        emit("CP.W R8,0x0");
-        emit(String.format("BR{ne} 0x%x", eT1));
-        padTo(eInit);
-        emit("MOV R8,0x10");
-        emit("ST.H R10[0x0],R8");
-        emit("MOV R10,R11");
-        emit("MOV R8,0x0");
-        emit("ST.H R10[0x0],R8");
-        emit("ST.H R10[0x2],R8");
-        padTo(eT1);
-        emit("MOV R10,0x69a8");
-        emit("ADD R10,R10,R9 << 0x2");
-        emit("MOV R11,0x1");
-        emit("MOV R8,R0");
-        padTo(eSh);
-        emit("CP.W R8,0x0");
-        emit(String.format("BR{eq} 0x%x", eShd));
-        emit("LSL R11,0x1");
-        emit("SUB R8,0x1");
-        emit(String.format("RJMP 0x%x", eSh));
-        padTo(eShd);
-        emit("LD.UH R8,R10[0x0]");      // steps 1-16 are the low halfword
-        emit("EOR R8,R11");
-        emit("ST.H R10[0x0],R8");
-        emit(String.format("RJMP 0x%x", eDirty));
-        padTo(eParam);
-        emit("CP.W R2,0x18");
-        emit(String.format("BR{ne} 0x%x", eP2));
-        // Key 25 held: the length is the key, 1-24.
-        emit("MOV R10,0x6a28");
-        emit("ADD R10,R10,R9 << 0x1");
-        emit("MOV R8,R0");
-        emit("SUB R8,-0x1");
-        emit("ST.H R10[0x0],R8");
-        emit(String.format("RJMP 0x%x", eDirty));
-        padTo(eP2);
-        emit("CP.W R2,0x1c");
-        emit(String.format("BR{ne} 0x%x", eOut));   // 26-28: later stages
-        // Key 29 held: the slot, 1-24.  Edited at once, played at the wrap.
-        emit("ST.B R1[0x4],R0");
-        emit(String.format("RJMP 0x%x", eOut));
+        emit("LD.UB R10,R1[0x4]");      // the slot being edited
+        emit("MOV R12,R0");
+        emit("MOV R11,R2");
+        emit(String.format("MCALL PC[0x%x]", ePool));       // rhythm_act
+        emit("CP.W R12,0x0");
+        emit(String.format("BR{eq} 0x%x", eOut));
         padTo(eDirty);
         // The last step of a 32-step slot taken out: 16 silent steps, since
         // 32 with an empty mask reads as unused.
+        emit("LD.UB R9,R1[0x4]");
         emit("MOV R10,0x69a8");
         emit("ADD R10,R10,R9 << 0x2");
         emit("LD.W R8,R10[0x0]");
@@ -15928,6 +15951,8 @@ public class AssemblePressureFix extends GhidraScript {
         emit("ST.B R1[0x9],R8");
         padTo(eOut);
         emit("LDM SP++,R0,R1,R2,R7,R10,R11,R12,PC");
+        padTo(ePool);
+        word(rmAct);                    // rhythm_act
         finish("rhythm_edit", rmScan);
 
         // rhythm_scan: scan_housekeeping's pool word, in pad_octave_scan's
@@ -15935,7 +15960,7 @@ public class AssemblePressureFix extends GhidraScript {
         // the pad levels, R3 the held pads as bits (pad 1 = 1 .. pad 4 = 8).
         long sS1 = rmScan + 0x60, sCh = rmScan + 0x70, sEnter = rmScan + 0xc0;
         long sFired = rmScan + 0x100, sExit = rmScan + 0x110, sExitPad = rmScan + 0x130;
-        long sMode = rmScan + 0x140, sClr = rmScan + 0x180, sFrz = rmScan + 0x1b0;
+        long sMode = rmScan + 0x140, sFrz = rmScan + 0x1b0;
         long sLeds = rmScan + 0x1c0, sOut = rmScan + 0x200, sPool = rmScan + 0x204;
         long sH1 = rmScan + 0x30, sH2 = rmScan + 0x38, sH3 = rmScan + 0x40, sH4 = rmScan + 0x48;
         begin(rmScan);
@@ -16033,8 +16058,8 @@ public class AssemblePressureFix extends GhidraScript {
         emit("ST.B R1[0x1],R8");
         emit(String.format("RJMP 0x%x", sMode));
         padTo(sExit);
-        // Out: the mode off, the bank committed if it changed, the lights
-        // repainted from the frozen pad.
+        // Out: the mode off, the bank committed if it changed, the hit lamp
+        // put out, the lights repainted from the frozen pad.
         emit("MOV R8,0x0");
         emit("ST.B R1[0x0],R8");
         emit("LD.UB R8,R1[0x9]");
@@ -16046,6 +16071,8 @@ public class AssemblePressureFix extends GhidraScript {
         emit("MOV R8,0x1");
         emit("ST.B R9[0x0],R8");
         padTo(sExitPad);
+        emit("MOV R11,0x0");
+        emit(String.format("MCALL PC[0x%x]", sPool + 24));       // rhythm_pads: the lamp out
         emit("LD.UB R12,R1[0x6]");
         emit(String.format("MCALL PC[0x%x]", sPool + 8));        // select_pad
         emit(String.format("RJMP 0x%x", sOut - 4));             // and flush
@@ -16068,34 +16095,10 @@ public class AssemblePressureFix extends GhidraScript {
         emit("ST.H R9[0x2],R8");
         emit("ST.H R9[0x4],R8");
         emit("ST.B R9[0x9],R8");
-        // Pad 2 alone, on its press edge: clear the slot being edited.
-        emit("LD.UB R10,R2[0x1]");
-        emit("LD.UB R9,R1[0x8]");
-        emit("ST.B R1[0x8],R10");
-        emit("CP.W R3,0x2");
-        emit(String.format("BR{ne} 0x%x", sFrz));
-        emit("CP.W R9,0x2");
-        emit(String.format("BR{ge} 0x%x", sFrz));
-        padTo(sClr);
-        emit("LD.UB R9,R1[0x4]");
-        emit("MOV R10,0x69a8");
-        emit("ADD R10,R10,R9 << 0x2");
-        emit("MOV R8,0x0");
-        emit("ST.H R10[0x0],R8");
-        emit("ST.H R10[0x2],R8");
-        emit("MOV R10,0x6a28");
-        emit("ADD R10,R10,R9 << 0x1");
-        emit("LD.UH R8,R10[0x0]");
-        emit("CP.W R8,0x0");
-        emit(String.format("BR{eq} 0x%x", sClr + 0x24));
-        emit("CP.W R8,0x20");
-        emit(String.format("BR{ne} 0x%x", sClr + 0x28));
-        padTo(sClr + 0x24);
-        emit("MOV R8,0x10");            // a cleared unused or 32-step slot is 16 silent steps
-        emit("ST.H R10[0x0],R8");
-        padTo(sClr + 0x28);
-        emit("MOV R8,0x1");
-        emit("ST.B R1[0x9],R8");
+        // The pads, the strip and the hit lamp.
+        emit("MOV R12,R3");
+        emit("MOV R11,0x1");
+        emit(String.format("MCALL PC[0x%x]", sPool + 24));       // rhythm_pads
         padTo(sFrz);
         emit("LD.UB R12,R1[0x6]");
         emit("LD.UB R8,R0[0x2ef]");
@@ -16129,7 +16132,498 @@ public class AssemblePressureFix extends GhidraScript {
         word(0x80006808L);              // led_set(ch)
         word(0x800068ccL);              // led_clear(ch)
         word(0x8000673cL);              // led_flush()
-        finish("rhythm_scan", rmEnd);
+        word(rmPads);                   // rhythm_pads
+        finish("rhythm_scan", rmGate);
+
+        // rhythm_gate: arp_pattern_gate's rule on the slot playing.  R12 =
+        // the selector's argument; answers the selector's key, or -1 for a
+        // rest, which the caller already treats as nothing held.  The step
+        // cell at 0x6150 is the pattern gate's; the two never run together.
+        // A slot with length 0 is unused and every step sounds; so is one of
+        // 32 steps with an empty mask, which is slot 1 of every image built
+        // without a pattern bank, and which arp_pattern_gate plays whole too:
+        // read as a silent bar it kept the arp silent from the first boot.
+        // Any other empty mask is a silent bar, and rhythm_edit and
+        // rhythm_pads keep a slot they empty off 32 steps.  A hit in the
+        // mode starts the strip's pulse lamp flashing.
+        long gUnused = rmGate + 0x40, gHave = rmGate + 0x50, gA = rmGate + 0x60, gB = rmGate + 0x70;
+        long gHit = rmGate + 0x80, gH2 = rmGate + 0x90, gRest = rmGate + 0xa0, gPool = rmGate + 0xa8;
+        begin(rmGate);
+        emit("STM --SP,R0,R1,R2,R7,LR");
+        emit("MOV R7,SP");
+        emit("MOV R0,R12");             // the caller's argument
+        emit("MOV R1,0x6d60");
+        emit("LD.UB R8,R1[0x5]");       // the slot playing
+        emit("MOV R10,0x69a8");         // the bank, in the settings mirror
+        emit("ADD R10,R10,R8 << 0x2");
+        emit("LD.UH R2,R10[0x0]");
+        emit("LD.UH R11,R10[0x2]");
+        emit("LSL R11,0x10");
+        emit("OR R2,R11");              // the 32 steps
+        emit("MOV R10,0x6a28");         // the lengths
+        emit("ADD R10,R10,R8 << 0x1");
+        emit("LD.UH R9,R10[0x0]");
+        emit("CP.W R9,0x0");
+        emit(String.format("BR{eq} 0x%x", gUnused));
+        emit("CP.W R9,0x20");
+        emit(String.format("BR{ne} 0x%x", gHave));
+        emit("CP.W R2,0x0");
+        emit(String.format("BR{ne} 0x%x", gHave));
+        padTo(gUnused);
+        // Unused: the slot asked for takes over now, from its first step.
+        emit("LD.UB R8,R1[0x4]");
+        emit("ST.B R1[0x5],R8");
+        emit("MOV R8,0x0");
+        emit("MOV R10,0x6150");
+        emit("ST.H R10[0x0],R8");
+        emit(String.format("RJMP 0x%x", gHit));
+        padTo(gHave);
+        emit("MOV R10,0x6150");
+        emit("LD.UH R8,R10[0x0]");      // this step
+        emit("CP.W R8,R9");
+        emit(String.format("BR{lt} 0x%x", gA));
+        emit("MOV R8,0x0");             // a length shortened under it
+        padTo(gA);
+        emit("MOV R12,R8");
+        emit("SUB R12,-0x1");
+        emit("CP.W R12,R9");
+        emit(String.format("BR{lt} 0x%x", gB));
+        emit("MOV R12,0x0");            // the wrap: the slot asked for plays next
+        emit("LD.UB R11,R1[0x4]");
+        emit("ST.B R1[0x5],R11");
+        padTo(gB);
+        emit("ST.H R10[0x0],R12");
+        emit("LSR R2,R2,R8");           // this step's bit, at bit 0
+        emit("BFEXTU R2,R2,0x0,0x1");
+        emit("CP.W R2,0x0");
+        emit(String.format("BR{eq} 0x%x", gRest));
+        padTo(gHit);
+        emit("LD.UB R8,R1[0x0]");
+        emit("CP.W R8,0x0");
+        emit(String.format("BR{eq} 0x%x", gH2));
+        emit(String.format("MOV R8,0x%x", flashScans));
+        emit("ST.B R1[0xe],R8");        // the mode: the hit lamp
+        padTo(gH2);
+        emit("MOV R12,R0");             // a hit: the selector answers
+        emit(String.format("MCALL PC[0x%x]", gPool));
+        emit("LDM SP++,R0,R1,R2,R7,PC");
+        padTo(gRest);
+        emit("MOV R12,0x0");
+        emit("SUB R12,0x1");            // a rest
+        emit("LDM SP++,R0,R1,R2,R7,PC");
+        padTo(gPool);
+        word(kbK1);                     // knob1_dispatch: the blend, the zones, or the factory selector
+        finish("rhythm_gate", rmAct);
+
+        // rhythm_act: one edit.  R12 = the key, 0..23; R11 = the parameter
+        // key held, 0x18..0x1c, or 0; R10 = the slot being edited.  Answers
+        // R12 = 1 when the bank changed.  R0 the key, R1 the parameter, R2
+        // the slot, R3 its length's address, R4 its byte at 0x6d08.
+        //   no parameter, keys 1-16: that step, and the slot is drawn now
+        //   key 25: the length; a Euclidean slot spreads its hits again over
+        //       it, turned as far as they were (the smallest turn that gave
+        //       the mask), with as many hits as still fit
+        //   key 26: that many hits, at most the length, spread from step 1
+        //   key 29: the slot, edited at once and played from the wrap
+        // A slot that is unused - length 0, or 32 steps with none set -
+        // becomes 16 empty steps before a step or the hits go in.
+        long aStep = rmAct + 0x48, aSlot = rmAct + 0x70, aHits = rmAct + 0x80, aH1 = rmAct + 0x94;
+        long aLen = rmAct + 0xb0, aD = rmAct + 0xf8, aFound = rmAct + 0x118, aF1 = rmAct + 0x124;
+        long aF2 = rmAct + 0x12c, aF3 = rmAct + 0x138, aF4 = rmAct + 0x14c, aYes = rmAct + 0x158;
+        long aNone = rmAct + 0x160, aOut = rmAct + 0x164, aUse = rmAct + 0x168, aU1 = rmAct + 0x188;
+        long aU2 = rmAct + 0x198, aPool = rmAct + 0x1a0;
+        begin(rmAct);
+        emit("STM --SP,R0,R1,R2,R3,R4,R5,R6,R7,LR");
+        emit("MOV R7,SP");
+        emit("MOV R0,R12");
+        emit("MOV R1,R11");
+        emit("MOV R2,R10");
+        emit("MOV R3,0x6a28");          // the lengths
+        emit("ADD R3,R3,R2 << 0x1");
+        emit("MOV R4,0x6d08");          // a byte a slot, staged where the record keeps it
+        emit("ADD R4,R4,R2 << 0x0");
+        emit("CP.W R1,0x1c");
+        emit(String.format("BR{eq} 0x%x", aSlot));
+        emit("CP.W R1,0x18");
+        emit(String.format("BR{eq} 0x%x", aLen));
+        emit("CP.W R1,0x19");
+        emit(String.format("BR{eq} 0x%x", aHits));
+        emit("CP.W R1,0x0");
+        emit(String.format("BR{ne} 0x%x", aNone));  // 27 and 28: later stages
+        emit("CP.W R0,0x10");
+        emit(String.format("BR{ge} 0x%x", aNone));
+        padTo(aStep);
+        emit(String.format("MCALL PC[0x%x]", aPool));         // the slot in use
+        emit("MOV R10,R2");
+        emit(String.format("MCALL PC[0x%x]", aPool + 4));     // mget
+        emit("MOV R8,0x1");
+        emit("LSL R8,R8,R0");
+        emit("EOR R12,R8");
+        emit("MOV R10,R2");
+        emit(String.format("MCALL PC[0x%x]", aPool + 8));     // mput
+        emit("LD.UB R8,R4[0x0]");
+        emit("BFEXTU R8,R8,0x0,0x7");   // drawn now, not Euclidean
+        emit("ST.B R4[0x0],R8");
+        emit(String.format("RJMP 0x%x", aYes));
+        padTo(aSlot);
+        emit("MOV R8,0x6d60");
+        emit("ST.B R8[0x4],R0");
+        emit(String.format("RJMP 0x%x", aNone));
+        padTo(aHits);
+        emit(String.format("MCALL PC[0x%x]", aPool));         // the slot in use
+        emit("LD.UH R10,R3[0x0]");
+        emit("MOV R11,R0");
+        emit("SUB R11,-0x1");
+        emit("CP.W R11,R10");
+        emit(String.format("BR{le} 0x%x", aH1));
+        emit("MOV R11,R10");            // no more hits than steps
+        padTo(aH1);
+        emit(String.format("MCALL PC[0x%x]", aPool + 20));    // euclid
+        emit("MOV R10,R2");
+        emit(String.format("MCALL PC[0x%x]", aPool + 8));     // mput
+        emit("LD.UB R8,R4[0x0]");
+        emit("MOV R9,0x80");
+        emit("OR R8,R9");               // Euclidean
+        emit("ST.B R4[0x0],R8");
+        emit(String.format("RJMP 0x%x", aYes));
+        padTo(aLen);
+        emit("LD.UH R5,R3[0x0]");       // the length before
+        emit("MOV R8,R0");
+        emit("SUB R8,-0x1");
+        emit("ST.H R3[0x0],R8");
+        emit("LD.UB R8,R4[0x0]");
+        emit("BFEXTU R8,R8,0x7,0x1");
+        emit("CP.W R8,0x0");
+        emit(String.format("BR{eq} 0x%x", aYes));  // drawn: the steps stay as they are
+        emit("CP.W R5,0x0");
+        emit(String.format("BR{eq} 0x%x", aYes));
+        emit("MOV R10,R2");
+        emit(String.format("MCALL PC[0x%x]", aPool + 4));     // mget
+        emit("MOV R6,R12");
+        emit("MOV R10,R5");
+        emit(String.format("MCALL PC[0x%x]", aPool + 12));    // lmask
+        emit("AND R6,R12");             // the mask, clean at the old length
+        emit("MOV R12,R6");
+        emit(String.format("MCALL PC[0x%x]", aPool + 16));    // popc
+        emit("MOV R1,R12");             // the hits
+        emit("MOV R11,R1");
+        emit("MOV R10,R5");
+        emit(String.format("MCALL PC[0x%x]", aPool + 20));    // euclid
+        emit("MOV R0,0x0");             // the turn
+        padTo(aD);
+        emit("CP.W R12,R6");
+        emit(String.format("BR{eq} 0x%x", aFound));
+        emit("MOV R10,R5");
+        emit(String.format("MCALL PC[0x%x]", aPool + 24));    // rotr
+        emit("SUB R0,-0x1");
+        emit("CP.W R0,R5");
+        emit(String.format("BR{lt} 0x%x", aD));
+        // No turn of the hits gives these steps: they were drawn after all.
+        emit("LD.UB R8,R4[0x0]");
+        emit("BFEXTU R8,R8,0x0,0x7");
+        emit("ST.B R4[0x0],R8");
+        emit(String.format("RJMP 0x%x", aYes));
+        padTo(aFound);
+        emit("LD.UH R5,R3[0x0]");       // the new length
+        emit("CP.W R1,R5");
+        emit(String.format("BR{le} 0x%x", aF1));
+        emit("MOV R1,R5");
+        padTo(aF1);
+        emit("MOV R11,R1");
+        emit("MOV R10,R5");
+        emit(String.format("MCALL PC[0x%x]", aPool + 20));    // euclid
+        padTo(aF2);
+        emit("CP.W R0,R5");             // the turn, inside the new length
+        emit(String.format("BR{lt} 0x%x", aF3));
+        emit("SUB R0,R5");
+        emit(String.format("RJMP 0x%x", aF2));
+        padTo(aF3);
+        emit("CP.W R0,0x0");
+        emit(String.format("BR{eq} 0x%x", aF4));
+        emit("MOV R10,R5");
+        emit(String.format("MCALL PC[0x%x]", aPool + 24));    // rotr
+        emit("SUB R0,0x1");
+        emit(String.format("RJMP 0x%x", aF3));
+        padTo(aF4);
+        emit("MOV R10,R2");
+        emit(String.format("MCALL PC[0x%x]", aPool + 8));     // mput
+        emit(String.format("RJMP 0x%x", aYes));
+        padTo(aYes);
+        emit("MOV R12,0x1");
+        emit(String.format("RJMP 0x%x", aOut));
+        padTo(aNone);
+        emit("MOV R12,0x0");
+        padTo(aOut);
+        emit("LDM SP++,R0,R1,R2,R3,R4,R5,R6,R7,PC");
+        // The slot in use: an unused one becomes 16 empty steps.  R2 the
+        // slot, R3 its length's address; R8..R10 and R12 spent.
+        padTo(aUse);
+        emit("STM --SP,R7,LR");
+        emit("LD.UH R8,R3[0x0]");
+        emit("CP.W R8,0x0");
+        emit(String.format("BR{eq} 0x%x", aU1));
+        emit("CP.W R8,0x20");
+        emit(String.format("BR{ne} 0x%x", aU2));
+        emit("MOV R10,R2");
+        emit(String.format("MCALL PC[0x%x]", aPool + 4));     // mget
+        emit("CP.W R12,0x0");
+        emit(String.format("BR{ne} 0x%x", aU2));
+        padTo(aU1);
+        emit("MOV R8,0x10");
+        emit("ST.H R3[0x0],R8");
+        emit("MOV R12,0x0");
+        emit("MOV R10,R2");
+        emit(String.format("MCALL PC[0x%x]", aPool + 8));     // mput
+        padTo(aU2);
+        emit("LDM SP++,R7,PC");
+        padTo(aPool);
+        word(aUse);
+        word(libMget);
+        word(libMput);
+        word(libLmask);
+        word(libPopc);
+        word(libEuclid);
+        word(libRotr);
+        finish("rhythm_act", rmPads);
+
+        // rhythm_pads: once a scan in the mode, from rhythm_scan, with R12 =
+        // the pads held as bits; R11 = 0 instead on the way out, which only
+        // puts the hit lamp out.  Keeps everything but R8..R12.
+        //   The pads act on the tap: what was held since none was, read
+        //   when none is again, so a chord never acts and a pad acts once.
+        //   The latch's pads 2 + 3 hold and the sequencer's bare hold
+        //   (pad 4 held arms it) are held at zero, so neither can fire.
+        //   The strip turns the pattern one step per 256 units of its
+        //   position (state+0x1fe, 0..4095: a sixteenth of the travel)
+        //   from where the drag started, later to the right.
+        //   The hit lamp is the strip's pulse lamp, LED channel 7, lit for
+        //   the countdown rhythm_gate starts and left alone while the strip
+        //   is touched, when it is the strip's.
+        long pHeld = rmPads + 0x50, pRotL = rmPads + 0x58, pRotR = rmPads + 0x60, pClear = rmPads + 0x68;
+        long pC1 = rmPads + 0xa8, pC2 = rmPads + 0xac, pStrip = rmPads + 0xb4, pTouch = rmPads + 0xc8;
+        long pDrag = rmPads + 0xe4, pD1 = rmPads + 0xe8, pD2 = rmPads + 0x100, pD3 = rmPads + 0x118;
+        long pLed = rmPads + 0x11c, pL2 = rmPads + 0x13c, pDrop = rmPads + 0x154, pExit = rmPads + 0x15c;
+        long pOut = rmPads + 0x174, pPool = rmPads + 0x178;
+        begin(rmPads);
+        emit("STM --SP,R0,R1,R2,R3,R4,R7,LR");
+        emit("MOV R7,SP");
+        emit("MOV R1,0x6d60");
+        emit("MOV R0,R12");
+        emit("CP.W R11,0x0");
+        emit(String.format("BR{eq} 0x%x", pExit));
+        emit("MOV R8,0x0");
+        emit("MOV R9,0x6582");          // the latch's pads 2 + 3 hold count
+        emit("ST.H R9[0x0],R8");
+        emit("MOV R9,0x625c");          // the sequencer's bare hold
+        emit("ST.H R9[0x0],R8");
+        emit("LD.UB R2,R1[0xa]");       // the pads held since none was
+        emit("CP.W R0,0x0");
+        emit(String.format("BR{ne} 0x%x", pHeld));
+        emit("ST.B R1[0xa],R0");
+        emit("CP.W R2,0x1");
+        emit(String.format("BR{eq} 0x%x", pRotL));
+        emit("CP.W R2,0x8");
+        emit(String.format("BR{eq} 0x%x", pRotR));
+        emit("CP.W R2,0x2");
+        emit(String.format("BR{eq} 0x%x", pClear));
+        emit(String.format("RJMP 0x%x", pStrip));
+        padTo(pHeld);
+        emit("OR R2,R0");
+        emit("ST.B R1[0xa],R2");
+        emit(String.format("RJMP 0x%x", pStrip));
+        padTo(pRotL);
+        emit("MOV R12,0x0");
+        emit(String.format("MCALL PC[0x%x]", pPool));         // rhythm_rot
+        emit(String.format("RJMP 0x%x", pStrip));
+        padTo(pRotR);
+        emit("MOV R12,0x1");
+        emit(String.format("MCALL PC[0x%x]", pPool));
+        emit(String.format("RJMP 0x%x", pStrip));
+        padTo(pClear);
+        // Pad 2: the slot being edited cleared, drawn, its length kept; an
+        // unused or 32-step slot is 16 silent steps.
+        emit("LD.UB R9,R1[0x4]");
+        emit("MOV R10,0x69a8");
+        emit("ADD R10,R10,R9 << 0x2");
+        emit("MOV R8,0x0");
+        emit("ST.H R10[0x0],R8");
+        emit("ST.H R10[0x2],R8");
+        emit("MOV R10,0x6d08");
+        emit("ADD R10,R10,R9 << 0x0");
+        emit("LD.UB R8,R10[0x0]");
+        emit("BFEXTU R8,R8,0x0,0x7");
+        emit("ST.B R10[0x0],R8");
+        emit("MOV R10,0x6a28");
+        emit("ADD R10,R10,R9 << 0x1");
+        emit("LD.UH R8,R10[0x0]");
+        emit("CP.W R8,0x0");
+        emit(String.format("BR{eq} 0x%x", pC1));
+        emit("CP.W R8,0x20");
+        emit(String.format("BR{ne} 0x%x", pC2));
+        padTo(pC1);
+        emit("MOV R8,0x10");
+        emit("ST.H R10[0x0],R8");
+        padTo(pC2);
+        emit("MOV R8,0x1");
+        emit("ST.B R1[0x9],R8");
+        padTo(pStrip);
+        emit("MOV R3,0x3560");          // global state base
+        emit("LD.UB R8,R3[0x206]");     // the strip touched
+        emit("CP.W R8,0x0");
+        emit(String.format("BR{ne} 0x%x", pTouch));
+        emit("ST.B R1[0xb],R8");
+        emit(String.format("RJMP 0x%x", pLed));
+        padTo(pTouch);
+        emit("LD.SH R4,R3[0x1fe]");     // where the finger is, 0..4095
+        emit("LD.UB R8,R1[0xb]");
+        emit("CP.W R8,0x0");
+        emit(String.format("BR{ne} 0x%x", pDrag));
+        emit("MOV R8,0x1");             // a new drag starts here
+        emit("ST.B R1[0xb],R8");
+        emit("ST.H R1[0xc],R4");
+        emit(String.format("RJMP 0x%x", pLed));
+        padTo(pDrag);
+        emit("LD.SH R2,R1[0xc]");
+        padTo(pD1);
+        emit("MOV R8,R4");
+        emit("SUB R8,R2");
+        emit("CP.W R8,0x100");
+        emit(String.format("BR{lt} 0x%x", pD2));
+        emit("MOV R12,0x1");            // a sixteenth to the right: one step later
+        emit(String.format("MCALL PC[0x%x]", pPool));
+        emit("SUB R2,-0x100");
+        emit(String.format("RJMP 0x%x", pD1));
+        padTo(pD2);
+        emit("MOV R8,R2");
+        emit("SUB R8,R4");
+        emit("CP.W R8,0x100");
+        emit(String.format("BR{lt} 0x%x", pD3));
+        emit("MOV R12,0x0");            // to the left: one step earlier
+        emit(String.format("MCALL PC[0x%x]", pPool));
+        emit("SUB R2,0x100");
+        emit(String.format("RJMP 0x%x", pD2));
+        padTo(pD3);
+        emit("ST.H R1[0xc],R2");
+        padTo(pLed);
+        emit("LD.UB R8,R1[0xe]");
+        emit("CP.W R8,0x0");
+        emit(String.format("BR{eq} 0x%x", pOut));
+        emit("LD.UB R9,R3[0x206]");
+        emit("CP.W R9,0x0");
+        emit(String.format("BR{ne} 0x%x", pDrop));
+        emit(String.format("CP.W R8,0x%x", flashScans));
+        emit(String.format("BR{ne} 0x%x", pL2));
+        emit("MOV R12,0x7");
+        emit(String.format("MCALL PC[0x%x]", pPool + 4));     // led_set
+        padTo(pL2);
+        emit("LD.UB R8,R1[0xe]");
+        emit("SUB R8,0x1");
+        emit("ST.B R1[0xe],R8");
+        emit("CP.W R8,0x0");
+        emit(String.format("BR{ne} 0x%x", pOut));
+        emit("MOV R12,0x7");
+        emit(String.format("MCALL PC[0x%x]", pPool + 8));     // led_clear
+        emit(String.format("RJMP 0x%x", pOut));
+        padTo(pDrop);
+        emit("MOV R8,0x0");
+        emit("ST.B R1[0xe],R8");
+        emit(String.format("RJMP 0x%x", pOut));
+        padTo(pExit);
+        emit("LD.UB R8,R1[0xe]");
+        emit("CP.W R8,0x0");
+        emit(String.format("BR{eq} 0x%x", pOut));
+        emit("MOV R8,0x0");
+        emit("ST.B R1[0xe],R8");
+        emit("MOV R12,0x7");
+        emit(String.format("MCALL PC[0x%x]", pPool + 8));     // led_clear
+        padTo(pOut);
+        emit("LDM SP++,R0,R1,R2,R3,R4,R7,PC");
+        padTo(pPool);
+        word(rmRot);
+        word(0x80006808L);              // led_set(ch)
+        word(0x800068ccL);              // led_clear(ch)
+        finish("rhythm_pads", rmRot);
+
+        // rhythm_rot: R12 = 0 turns the slot being edited one step earlier,
+        // 1 one step later, inside its length; steps past the length stay
+        // where they are.  An unused slot, or one no turn changes, is left
+        // alone and the bank stays unchanged.  Keeps everything but R8..R12.
+        long r1 = rmRot + 0x3c, rL = rmRot + 0x5c, r2 = rmRot + 0x60, rOut = rmRot + 0x78, rPool = rmRot + 0x7c;
+        begin(rmRot);
+        emit("STM --SP,R0,R1,R2,R3,R4,R5,R7,LR");
+        emit("MOV R7,SP");
+        emit("MOV R0,R12");
+        emit("MOV R1,0x6d60");
+        emit("LD.UB R2,R1[0x4]");       // the slot being edited
+        emit("MOV R3,0x6a28");
+        emit("ADD R3,R3,R2 << 0x1");
+        emit("LD.UH R3,R3[0x0]");       // its length
+        emit("CP.W R3,0x0");
+        emit(String.format("BR{eq} 0x%x", rOut));
+        emit("MOV R10,R2");
+        emit(String.format("MCALL PC[0x%x]", rPool));         // mget
+        emit("CP.W R3,0x20");
+        emit(String.format("BR{ne} 0x%x", r1));
+        emit("CP.W R12,0x0");
+        emit(String.format("BR{eq} 0x%x", rOut));
+        padTo(r1);
+        emit("MOV R4,R12");
+        emit("MOV R10,R3");
+        emit(String.format("MCALL PC[0x%x]", rPool + 4));     // lmask
+        emit("MOV R5,R4");
+        emit("AND R5,R12");             // the steps inside the length
+        emit("EOR R4,R5");              // and the ones past it
+        emit("MOV R12,R5");
+        emit("MOV R10,R3");
+        emit("CP.W R0,0x0");
+        emit(String.format("BR{eq} 0x%x", rL));
+        emit(String.format("MCALL PC[0x%x]", rPool + 8));     // rotr
+        emit(String.format("RJMP 0x%x", r2));
+        padTo(rL);
+        emit(String.format("MCALL PC[0x%x]", rPool + 12));    // rotl
+        padTo(r2);
+        emit("CP.W R12,R5");
+        emit(String.format("BR{eq} 0x%x", rOut));
+        emit("OR R12,R4");
+        emit("MOV R10,R2");
+        emit(String.format("MCALL PC[0x%x]", rPool + 16));    // mput
+        emit("MOV R8,0x1");
+        emit("ST.B R1[0x9],R8");
+        padTo(rOut);
+        emit("LDM SP++,R0,R1,R2,R3,R4,R5,R7,PC");
+        padTo(rPool);
+        word(libMget);
+        word(libLmask);
+        word(libRotr);
+        word(libRotl);
+        word(libMput);
+        finish("rhythm_rot", rmLoad);
+
+        // rhythm_load: settings_reload's copy, R12 = the mirror, R11 = the
+        // record's payload, R10 = its halfwords.  settings_copy_top first,
+        // then the two reserved runs of the record into the staging the
+        // commit writes them from: the twelve bytes at 0x014 to 0x6a94 and
+        // the 32 at 0x288 to 0x6d08.
+        begin(rmLoad);
+        emit("STM --SP,R0,R7,LR");
+        emit("MOV R7,SP");
+        emit("MOV R0,R11");             // the record's 0x020
+        emit(String.format("MCALL PC[0x%x]", rmLoad + 0x34));  // settings_copy_top
+        emit("MOV R11,R0");
+        emit("SUB R11,0xc");            // 0x014
+        emit("MOV R12,0x6a94");
+        emit("MOV R10,0x6");
+        emit(String.format("MCALL PC[0x%x]", rmLoad + 0x38));  // settings_copy
+        emit("MOV R11,R0");
+        emit("SUB R11,-0x268");         // 0x288
+        emit("MOV R12,0x6d08");
+        emit("MOV R10,0x10");
+        emit(String.format("MCALL PC[0x%x]", rmLoad + 0x38));
+        emit("LDM SP++,R0,R7,PC");
+        padTo(rmLoad + 0x34);
+        word(sctEntry);                 // settings_copy_top
+        word(0x8001f000L);              // settings_copy
+        finish("rhythm_load", rmEnd);
         }; // end rhythmCaves
         rhythmCaves.go();
 

@@ -285,9 +285,12 @@ def audit_call_pools(image_path) -> list[str]:
 # system common message ending running status.
 # And again for rhythm edit mode: option cell 28, its caves at 0x80024600, and
 # the selector, note-on and housekeeping pool words through them.
+# And again for its stage 2: settings_reload's pool word through rhythm_load,
+# settings_commit keeping the record's reserved runs, settings_defaults
+# zeroing them.
 # Both assemblers must verify this pin.
 EXPECTED = {
-    "historical_config": "2d46d8be47a5f9a179e89f54ab2d233bbe06a282aadec6ee4eb9e68ed6517e2f",
+    "historical_config": "0a667cc689dc2c45467917cb5f0c9bb21c93c55af4c244336de5731dc605b50e",
 }
 
 

@@ -1447,7 +1447,7 @@ RAM_REGIONS = [
     (0x6A6B, 0x6A6C, "calibration mode: on while 1, cleared at every boot"),
     (0x6A6C, 0x6A70, "settings NRPN state: the dump cursor"),
     (0x6A70, 0x6A78, "settings loader state: commit state, slot loaded, generation"),
-    (0x6A80, 0x6D28, "settings record staged for a commit, marker erased"),
+    (0x6A80, 0x6D28, "settings record staged for a commit, marker erased; its reserved runs 0x6a94..0x6a9f and 0x6d08..0x6d27 hold what the rhythm editor keeps of each slot"),
     # The low byte of option cells 16..31, copied by settings_boot after the
     # record load and read by every option's dispatcher, shim and gate: an
     # NRPN write changes the mirror and not these, so a code path never
@@ -1474,8 +1474,8 @@ RAM_REGIONS = [
     (0x6D46, 0x6D48, "MIDI clock: the millisecond count at the last clock or Start"),
     # midi_thru_boot empties it at every boot, before the UART or USB can fill it.
     (0x6D48, 0x6D52, "MIDI thru: queue head, tail and eight realtime bytes for MIDI out"),
-    # rhythm_boot zeroes all sixteen at every boot, before the first scan.
-    (0x6D60, 0x6D70, "rhythm edit mode: the mode, the hold, the slots edited and playing, the frozen pad"),
+    # rhythm_boot zeroes all 32 at every boot, before the first scan.
+    (0x6D60, 0x6D80, "rhythm edit mode: the mode, the hold, the slots edited and playing, the frozen pad, the pad taps, the strip drag, the hit lamp"),
     # Above the declared map, in RAM nothing else reaches: measured on
     # 2026-09-13, the deepest stack across a sounding scan, preset and jack
     # movement, a completed take with its flash save and a cold boot came to
