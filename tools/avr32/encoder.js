@@ -278,7 +278,7 @@ var AVR32 = (function () {
         },
         // --- ALU -------------------------------------------------------
         {
-            re: /^(ADD|SUB|RSUB|OR|EOR) (\S+),(\S+)$/, fn: function (m) {
+            re: /^(ADD|SUB|RSUB|OR|EOR|AND) (\S+),(\S+)$/, fn: function (m) {
                 var rd = reg(m[2]), rs = reg(m[3]);
                 return rd === null || rs === null ? null
                      : regreg(REGREG[m[1]], rs, rd);
@@ -356,13 +356,14 @@ var AVR32 = (function () {
         },
         {
             // Shift by a REGISTER amount, which is the triadic layout rather
-            // than the dyadic one the immediate form uses.  Only LSR is
-            // proven; LSL by register never appears, so it returns null
-            // instead of an encoding guessed from symmetry.
-            re: /^LSR (\S+),(\S+),(\w+)$/, fn: function (m) {
-                var rd = reg(m[1]), rs = reg(m[2]), rsh = reg(m[3]);
+            // than the dyadic one the immediate form uses.  LSR is 0x0A and
+            // LSL 0x09 in the same field (AVR32 manual, format II); the
+            // rhythm editor's caves brought LSL into the corpus, where the
+            // Ghidra build checks it.
+            re: /^(LSR|LSL) (\S+),(\S+),(\w+)$/, fn: function (m) {
+                var rd = reg(m[2]), rs = reg(m[3]), rsh = reg(m[4]);
                 if (rd === null || rs === null || rsh === null) return null;
-                return triadic(rs, rsh, 0x0A, 4, rd);
+                return triadic(rs, rsh, m[1] === 'LSR' ? 0x0A : 0x09, 4, rd);
             }
         },
         {
@@ -415,7 +416,8 @@ var AVR32 = (function () {
     // --- ALU -------------------------------------------------------------
     // Compact two-operand sub-opcodes, in the (Rs << 9) | (sub << 4) | Rd form.
     // EOR format I: AVR32 SLEIGH op4_5=5, also checked by the Ghidra corpus.
-    var REGREG = { 'ADD': 0x0, 'SUB': 0x1, 'RSUB': 0x2, 'CP.W': 0x3, 'OR': 0x4, 'EOR': 0x5, 'MOV': 0x9 };
+    // AND is 0x6 in the same field (AVR32 manual, format I: and Rd, Rs).
+    var REGREG = { 'ADD': 0x0, 'SUB': 0x1, 'RSUB': 0x2, 'CP.W': 0x3, 'OR': 0x4, 'EOR': 0x5, 'AND': 0x6, 'MOV': 0x9 };
 
     // Compact one-operand: (op12 << 4) | Rd.
     var UNARY = { 'ABS': 0x5C4, 'CASTU.H': 0x5C7, 'CASTS.H': 0x5C8, 'SR{EQ}': 0x5F0 };

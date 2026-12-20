@@ -176,14 +176,14 @@ Big-endian.
 | `0x00c` | 4 | CRC-32/ISO-HDLC over `0x004..0x00b` and `0x010..end` |
 | `0x010` | 2 | Image marker: the low 16 bits of `init_marker` |
 | `0x012` | 2 | `octave_units` the record was generated for; informational, cell 10 is what the keyboard reads |
-| `0x014` | 12 | Reserved, zero |
+| `0x014` | 12 | Reserved for the rhythm editor (docs/RHYTHM.md); zero from every builder and in the image's own settings |
 | `0x020` | 64 | 32 numbers: the ten timing numbers, cell 10 the period, cells 16..28 the options (27 the tunings' switch, 28 the rhythm editor), the rest zero |
 | `0x060` | 160 | `pitch_remap`, 80 halfwords; the 80th, E6, was a pad until 3.2 and is filled from 77 and 78 when a record leaves it zero |
 | `0x100` | 192 | Tuning slots 0..2, 32 halfwords each |
 | `0x1c0` | 8 | `tuning_period_keys`, 3 halfwords and a pad |
 | `0x1c8` | 128 | 32 pattern masks, each as two halfwords, low first |
 | `0x248` | 64 | 32 pattern lengths, halfwords |
-| `0x288` | 32 | Reserved, zero |
+| `0x288` | 32 | The rhythm editor's byte per slot (docs/RHYTHM.md); zero from every builder and in the image's own settings |
 | `0x2a8` | | end |
 
 The ten timing numbers, cells 0..9: `tie_glide_rate`,
@@ -217,6 +217,13 @@ patterns at `0x69a8` and `0x6a28`. Every reader in the firmware addresses
 the mirror. The NRPN state sits at `0x6a68`, the loader's state at
 `0x6a70` (commit state, slot loaded, generation), a commit's staging at
 `0x6a80`, and the live option bytes at `0x6d28`.
+
+The two reserved runs of the record are not in the mirror: they live in
+the commit's staging itself, at `0x6a94..0x6a9f` and `0x6d08..0x6d27`, where
+the rhythm editor keeps each slot's byte. A commit writes them as they
+stand (it zeroed them before), `settings_defaults` zeroes them, and the
+reload copies them out of the record it loads. Load does not bound them,
+and no NRPN reaches them.
 
 The pattern gate reads the bank's size out of the mirror too:
 `pattern_count_of` counts pattern 0 and each pattern after it up to the

@@ -3090,8 +3090,9 @@ public class ControlRegression extends SequenceEditRegression {
         gate(4); got=gate(5); check("an unused slot plays every step: "+got,got.equals("xxxxx")&&r(RM+5,1)==23);
         // Pad 2 clears the slot being edited to a silent bar.
         touchOn(28); tapKey(2); touchOff(28);
-        pressPad(1); controlScan(); check("pad 2 clears the slot, its length kept",slotMask(2)==0&&slotLength(2)==4&&slotMask(0)==0x29);
-        tapKey(1); scans(4); check("once per press",slotMask(2)==2); tapKey(1); liftPads();
+        pressPad(1); controlScan(); check("pad 2 acts when it is let go",slotMask(2)==0x7); liftPads();
+        check("pad 2 clears the slot, its length kept",slotMask(2)==0&&slotLength(2)==4&&slotMask(0)==0x29);
+        tapKey(1); scans(4); check("once per tap",slotMask(2)==2); tapKey(1);
         gate(1); got=gate(8); check("a cleared slot is a silent bar: "+got,got.equals("........"));
         // A 32-step slot, as a pattern bank carries, emptied by pad 2 or by
         // its last step, is a silent bar too and not an unused slot.
@@ -3106,6 +3107,86 @@ public class ControlRegression extends SequenceEditRegression {
         chord((int)r(0x6810,2));
         check("leaving with the bank changed asks for the commit: request "+r(0x6a70,1),r(RM,1)==0&&r(0x6a70,1)==1&&r(RM+9,1)==0);
         println("PASS rhythm edits: length, slot at the wrap, clear, unused and emptied slots, and the commit on the way out");
+    }
+    // A clean mask of length l turned n steps later, as rhythm_rot does it.
+    static long turned(long m,int n,int l) {
+        long all=l==32?0xffffffffL:(1L<<l)-1;
+        for(int i=0;i<n;i++) m=((m<<1)|(m>>>(l-1)))&all;
+        return m;
+    }
+    // Stage 2: key 26 spreads hits, a new length spreads them again turned
+    // as far as they were, pads 1 and 4 and the strip turn the pattern,
+    // the pads act on the tap and alone, and the strip's pulse lamp
+    // flashes on the hits.  Each slot's Euclidean bit sits at 0x6d08 + slot,
+    // where the settings record carries it.
+    void rhythmEuclid() throws Exception {
+        rhythmFixture(1,4,9); enterRhythm();
+        int hold=(int)r(0x6810,2);
+        touchOn(25); tapKey(2); touchOff(25);
+        check("key 26 held with key 3: three hits over sixteen steps from step 1: "+Long.toHexString(slotMask(0))+" "+slotLength(0),
+            slotMask(0)==0x841&&slotLength(0)==16&&r(0x6d08,1)==0x80&&r(RM+9,1)==1);
+        w(0x6150,2,0); String got=gate(16);
+        check("and the gate plays them: "+got,got.equals("x.....x....x...."));
+        touchOn(24); tapKey(11); touchOff(24);
+        check("key 25 to twelve spreads them again: "+Long.toHexString(slotMask(0)),slotLength(0)==12&&slotMask(0)==0x111);
+        pressPad(3); controlScan(); check("pad 4 waits for the lift",slotMask(0)==0x111);
+        liftPads(); check("pad 4 tapped: one step later: "+Long.toHexString(slotMask(0)),slotMask(0)==0x222);
+        pressPad(0); controlScan(); liftPads(); check("pad 1 tapped: one step earlier",slotMask(0)==0x111);
+        pressPad(0); controlScan(); liftPads(); check("again: step 1 goes round to step 12",slotMask(0)==0x888);
+        check("still Euclidean",r(0x6d08,1)==0x80);
+        touchOn(24); tapKey(15); touchOff(24);
+        check("back to sixteen: the hits spread again, turned the same three steps: "+Long.toHexString(slotMask(0)),
+            slotLength(0)==16&&slotMask(0)==turned(0x841,3,16));
+        touchOn(24); tapKey(4); touchOff(24);
+        check("to five: as many hits as fit, still turned: "+Long.toHexString(slotMask(0)),slotLength(0)==5&&slotMask(0)==turned(0x15,3,5));
+        touchOn(25); tapKey(20); touchOff(25);
+        check("key 26 with key 21 over five steps: every step",slotMask(0)==0x1f&&slotLength(0)==5);
+        touchOn(24); tapKey(15); touchOff(24); touchOn(25); tapKey(3); touchOff(25);
+        check("four hits over sixteen",slotMask(0)==0x1111);
+        tapKey(1); check("a step drawn by hand: the steps as drawn, no longer Euclidean",slotMask(0)==0x1113&&r(0x6d08,1)==0);
+        touchOn(24); tapKey(7); touchOff(24);
+        check("so a new length keeps them",slotLength(0)==8&&slotMask(0)==0x1113);
+        // A turn on a drawn slot works inside its length and leaves the
+        // steps past it where they are.
+        pressPad(3); controlScan(); liftPads();
+        check("pad 4 turns the eight steps and leaves the rest: "+Long.toHexString(slotMask(0)),slotMask(0)==0x1126);
+        // Pads 2 and 3 together do nothing in the mode, the latch's hold
+        // included, and pad 4 held cannot arm the sequencer.
+        long latch=r(0x62e2,1);
+        pressPad(1); pressPad(2); scans(2*(int)r(0x6812,2)+4); liftPads();
+        check("pads 2 + 3 held do nothing in the mode: "+Long.toHexString(slotMask(0)),
+            slotMask(0)==0x1126&&slotLength(0)==8&&r(0x62e2,1)==latch&&r(0x6582,2)==0);
+        pressPad(3); pressPad(0); controlScan(); liftPads(); check("nor do pads 1 + 4",slotMask(0)==0x1126);
+        pressPad(3); scans(3*hold);
+        check("pad 4 held: the sequencer's bare hold never counts",r(0x625c,2)==0&&r(0x6158,1)==0); liftPads();
+        check("and its lift turns the pattern",slotMask(0)==turned(0x26,1,8)+0x1100);
+        pressPad(1); controlScan(); check("pad 2 waits for the lift",slotMask(0)!=0x1100); liftPads();
+        check("pad 2 tapped clears the slot and its Euclidean bit",slotMask(0)==0&&slotLength(0)==8&&r(0x6d08,1)==0);
+        // The strip: a sixteenth of its travel, 256 of its 4096 units, is
+        // one step, later to the right.
+        slot(0,16,0x1); w(S+0x1fe,2,1000); w(S+0x206,1,1); controlScan();
+        check("a touch on the strip turns nothing",slotMask(0)==1&&r(RM+0xb,1)==1);
+        w(S+0x1fe,2,1255); controlScan(); check("short of a sixteenth: nothing",slotMask(0)==1);
+        w(S+0x1fe,2,1256); controlScan(); check("a sixteenth to the right: one step later: "+Long.toHexString(slotMask(0)),slotMask(0)==2);
+        w(S+0x1fe,2,1000+3*256+10); controlScan(); check("two more at once",slotMask(0)==8);
+        w(S+0x1fe,2,1000-256); controlScan(); check("back past the start: one step earlier than it began",slotMask(0)==0x8000);
+        w(S+0x206,1,0); controlScan(); check("the lift ends the drag",r(RM+0xb,1)==0);
+        w(S+0x1fe,2,3000); w(S+0x206,1,1); controlScan(); check("a new touch starts a new drag",slotMask(0)==0x8000);
+        w(S+0x206,1,0); controlScan();
+        // The hit lamp: the strip's pulse lamp, LED channel 7.
+        slot(0,4,0xf); w(0x6150,2,0); gate(1);
+        check("a hit in the mode starts the lamp's countdown",r(RM+0xe,1)==8);
+        scans(3); check("which the scans count down",r(RM+0xe,1)==5);
+        scans(5); check("to dark",r(RM+0xe,1)==0);
+        gate(1); scans(2); chord(hold);
+        check("leaving puts it out",r(RM,1)==0&&r(RM+0xe,1)==0);
+        w(0x6a70,1,0); liftPads();
+        w(0x6150,2,0); gate(4); check("out of the mode a hit lights nothing",r(RM+0xe,1)==0);
+        // An unused slot turns to nothing and asks for no commit.
+        rhythmFixture(1,4); enterRhythm(); slot(0,0,0); w(RM+9,1,0);
+        pressPad(3); controlScan(); liftPads(); pressPad(0); controlScan(); liftPads();
+        check("an unused slot does not turn and the bank stays unchanged",slotMask(0)==0&&slotLength(0)==0&&r(RM+9,1)==0);
+        println("PASS rhythm stage 2: hits spread and spread again, turns by pads and strip, taps, two pads idle, the hit lamp");
     }
     // With the option off the mode cannot be reached, and the selector and
     // the note-on are the ones from before.
@@ -5457,7 +5538,7 @@ public class ControlRegression extends SequenceEditRegression {
         "reloadedRotation","gainPairOff","randomOctaveFloor","blendClampOnce","blendCarriedOffset",
         "rebaseSentinel","midiUnderTheFloor","auditionPin","presetDegreesRounded","glideCeiling","padFlipLands","floorAnchorHandover","transposedFloorAnchor",
         "padOctaveMode","midiPressure","seqChordDip","latchStateDip","seqHoldDip","presetEditDip","latchSaveDip","seqBareUnderPad4","knob4TrnDip",
-        "rhythmUnused","rhythmEntry","rhythmKeys","rhythmEdits","rhythmOff"};
+        "rhythmUnused","rhythmEntry","rhythmKeys","rhythmEdits","rhythmEuclid","rhythmOff"};
     String knob2="spacing";
     // The mirror as this run's configuration booted it: the settings record
     // laid for it, or the image's own defaults.  Where a check used to read
@@ -5496,7 +5577,7 @@ public class ControlRegression extends SequenceEditRegression {
             case "retainedStartup": return lean?null:"needs the lean switches off";
             case "quantizedRhythm": return gridRhythm?null:"needs knob 2 on quantized";
             case "swingRhythm": return knob2.equals("swing")?null:"needs knob 2 on swing";
-            case "rhythmUnused": case "rhythmEntry": case "rhythmKeys": case "rhythmEdits":
+            case "rhythmUnused": case "rhythmEntry": case "rhythmKeys": case "rhythmEdits": case "rhythmEuclid":
                 return r(0x6d34,1)!=0&&!lean?null:"needs the rhythm editor and the latching arp";
             case "rhythmOff": return r(0x6d34,1)==0?null:"needs the rhythm editor off";
             case "patternGate": return knob2.equals("patterns")?null:"needs knob 2 on patterns";

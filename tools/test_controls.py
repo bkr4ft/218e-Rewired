@@ -171,6 +171,7 @@ CHECKS: dict[str, tuple[str, ...]] = {
     "rhythmEntry": ('rhythm', 'default'),
     "rhythmKeys": ('rhythm', 'default'),
     "rhythmEdits": ('rhythm', 'default'),
+    "rhythmEuclid": ('rhythm', 'default'),
     "rhythmOff": ('patterns',),
 }
 
@@ -255,6 +256,7 @@ SECONDS: dict[str, float] = {
     "rhythmEntry": 4.0,
     "rhythmKeys": 5.0,
     "rhythmEdits": 4.0,
+    "rhythmEuclid": 5.0,
     "rhythmOff": 2.0,
 }
 JOB_SECONDS = 120.0

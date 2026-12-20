@@ -495,6 +495,31 @@ public class SettingsRegression extends PersistenceRegression {
         keepSlots=false;
         println("PASS commit: alternating slots, generations, a failed write, reload, defaults and the restart");
     }
+    // What the rhythm editor keeps of each slot rides in the record's two
+    // reserved runs, 0x014..0x01f and 0x288..0x2a7, staged at 0x6a94 and
+    // 0x6d08 (docs/RHYTHM.md): a commit writes them as they stand, a load
+    // brings them back, and the image's own settings are zero.
+    boolean zeroRuns() {
+        for(int i=0;i<12;i++) if(r(0x6a94+i,1)!=0) return false;
+        for(int i=0;i<32;i++) if(r(0x6d08+i,1)!=0) return false;
+        return true;
+    }
+    void rhythmKeeps() throws Exception {
+        fresh(); keepSlots=true; slotWrites=0;
+        check("the reserved runs boot zero",zeroRuns());
+        w(0x6d08+3,1,0x80); w(0x6d08+31,1,0x05); w(0x6a94,1,0x21); w(0x6a9f,1,0xf0);
+        nrpn(0x3f00,0x2a2a); call(SETSCAN);
+        check("a commit writes them into the record's reserved runs",
+            r(STATE,1)==2&&r(SLOT0+0x288+3,1)==0x80&&r(SLOT0+0x2a7,1)==5&&r(SLOT0+0x14,1)==0x21&&r(SLOT0+0x1f,1)==0xf0);
+        check("and the record they ride in is valid",call(SNEWEST)==SLOT0);
+        check("the mirror is the record's payload as before",Arrays.equals(mirror(),payloadOf(e.readMemory(toAddr(SLOT0),0x2a8))));
+        w(0x6d0b,1,0); w(0x6d27,1,0); w(0x6a94,1,0); w(0x6a9f,1,0); cold();
+        check("a power cycle brings them back",r(0x6d0b,1)==0x80&&r(0x6d27,1)==5&&r(0x6a94,1)==0x21&&r(0x6a9f,1)==0xf0);
+        nrpn(0x3f02,0); check("0x3f02 zeroes them with the image's own settings",zeroRuns());
+        nrpn(0x3f01,0); check("0x3f01 loads them again",r(0x6d0b,1)==0x80&&r(0x6d27,1)==5&&r(0x6a94,1)==0x21);
+        keepSlots=false;
+        println("PASS the rhythm editor's slot bytes: committed in the reserved runs, loaded at boot and on 0x3f01, zeroed by 0x3f02");
+    }
     // The restart owes a receiver its note-offs (audit 038711a): the
     // watchdog takes the keyboard down, nothing at boot sends one, and a
     // synth following it would hold whatever was sounding.  A key held, and
@@ -1066,16 +1091,16 @@ public class SettingsRegression extends PersistenceRegression {
         // seq_restart_clear: called from seq_restart_init, zeroes the
         // sequencer's runtime and leaves its musical cells.
         check("seq_restart_init's second word reaches seq_restart_clear through rhythm_boot",r(0x8001dfa4L,4)==RMBOOT&&r(RMBOOT+0x1c,4)==SQC);
-        for(int i=0;i<16;i++) w(0x6d60+i,1,0x5a); w(0x6d70,1,0x5a);
+        for(int i=0;i<32;i++) w(0x6d60+i,1,0x5a); w(0x6d80,1,0x5a);
         w(0x613a,2,0x111); w(0x6142,2,0x222); w(0x614d,1,3); w(0x6154,2,0x333); w(0x6158,1,2); w(0x615f,1,7);
         w(0x6160,2,0x444); w(0x61e0,1,5); w(0x61e1,1,3); w(0x61e5,1,1); w(0x61e6,2,0x555); w(0x61ee,1,9);
         w(0x622e,2,2); w(0x6230,2,5); w(0x62e2,1,1); w(0x62e3,1,4); w(0x62e8,2,0x666); w(0x62f4,2,0x777); w(0x62fe,1,1); w(0x62ff,1,1);
         w(0x6500,2,0x888); w(0x6503,1,2); w(0x657a,2,0x999); w(0x657c,1,3); w(0x657e,1,8); w(0x6580,4,0xaaaaL); w(0x6584,2,0xbbb);
         w(0x6090,1,1); w(0x6091,1,4); w(0x6092,1,5); w(0x6600,2,0xccc);
         call(RMBOOT);
-        boolean rhythm=r(0x6d70,1)==0x5a;
-        for(int i=0;i<16;i++) rhythm&=r(0x6d60+i,1)==0;
-        check("rhythm_boot zeroes its sixteen bytes and no more",rhythm); w(0x6d70,1,0);
+        boolean rhythm=r(0x6d80,1)==0x5a;
+        for(int i=0;i<32;i++) rhythm&=r(0x6d60+i,1)==0;
+        check("rhythm_boot zeroes its 32 bytes and no more",rhythm); w(0x6d80,1,0);
         check("seq_restart_clear zeroes the runtime: snapshot, flags, chord and mode, cursor, borrowed strip, countdown, stamps, preview, audition, lamps, latch shadow, the count the rebuild saw",
             r(0x6142,2)==0&&r(0x614d,1)==0&&r(0x6154,2)==0&&r(0x6158,1)==0&&r(0x615f,1)==0&&r(0x61e1,1)==0&&r(0x61e5,1)==0&&r(0x622e,2)==0&&r(0x6230,2)==0
             &&r(0x62e3,1)==0&&r(0x62e8,2)==0&&r(0x62fe,1)==0&&r(0x62ff,1)==0&&r(0x6500,2)==0&&r(0x6503,1)==0&&r(0x657c,1)==0&&r(0x657e,1)==0
@@ -2008,7 +2033,7 @@ public class SettingsRegression extends PersistenceRegression {
         props.load(Files.newBufferedReader(Paths.get(args[1])));
         record=Files.readAllBytes(Paths.get(args[2]));
         try {
-            defaults(); loads(); rejections(); slots(); reloads(); stripHalfway(); strayDataEntry(); receive(); commits(); restartQuiet(); dumps(); knobs(); patterns(); latch(); sequencer(); jack(); pressure(); state(); clock(); tunings(); transposeMode(); bootGuard(); calibration(); usbStall(); midiClockRelease(); midiThru(); usbPacketBytes(); systemCommon();
+            defaults(); loads(); rejections(); slots(); reloads(); stripHalfway(); strayDataEntry(); receive(); commits(); rhythmKeeps(); restartQuiet(); dumps(); knobs(); patterns(); latch(); sequencer(); jack(); pressure(); state(); clock(); tunings(); transposeMode(); bootGuard(); calibration(); usbStall(); midiClockRelease(); midiThru(); usbPacketBytes(); systemCommon();
             println("SETTINGS REGRESSION PASS: "+mode+", "+checks+" assertions; no physical flash testing, no real reset.");
         } finally { if(e!=null)e.dispose(); }
     }
