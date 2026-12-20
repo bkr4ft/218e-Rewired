@@ -4,10 +4,10 @@ Option cell 28, `rhythm_mode`, live byte `0x6d34`. A Keen Model 220 style
 pattern editor: the arpeggiator's rhythm is drawn on the keys instead of in
 the builder page's grid, and is independent of the notes held.
 
-Status (stage 2, branch `rhythm-euclid`): steps, length and slot (stage 1),
+Status (stage 3, branch `rhythm-chain`): steps, length and slot (stage 1);
 Euclidean hits, turning the pattern with pads 1 and 4 and the strip, pads
-that act on the tap, and the hit lamp. Keys 27 (span) and 28 (chain) are
-still reserved. Everything below is tested in emulation; nothing yet on an
+that act on the tap, and the hit lamp (stage 2); chains of slots and pad 3's
+copy (stage 3). Key 27 (span) is still reserved. Everything below is tested in emulation; nothing yet on an
 instrument.
 
 ## Playing it
@@ -18,11 +18,13 @@ instrument.
 | Keys 1-16 | Toggle that step of the slot being edited. An unused slot becomes 16 silent steps on the first touch. A step drawn by hand makes the slot a drawn pattern |
 | Key 25 held + key 1-24 | Length of the slot, 1-24 steps. A Euclidean slot spreads its hits again over the new length, turned as far as they were, with as many hits as still fit; a drawn slot keeps its steps |
 | Key 26 held + key 1-24 | Hits: that many hits (at most the length) spread as evenly as they go over the length, the first on step 1. The slot is Euclidean from then on |
-| Key 29 held + key 1-24 | Slot to edit, 1-24. It starts playing when the playing pattern wraps |
-| Keys 27, 28 | Reserved: span (polyrhythm), chain |
+| Key 28 held + key 1-16 | Chain: that many slots play one after another from this one, itself first, each for its own length, then round again. 1 is no chain. At most 16, and never past slot 32 |
+| Key 29 held + key 1-24 | Slot to edit, 1-24. Its chain starts, from this slot, when the pattern playing wraps |
+| Key 27 | Reserved: span (polyrhythm) |
 | Pad 1, tapped | Turn the pattern one step earlier: step 1 goes round to the last step |
 | Pad 4, tapped | Turn the pattern one step later |
 | Pad 2, tapped | Clear the slot being edited: no steps, its length kept |
+| Pad 3, tapped | Copy the slot being edited into the next slot - steps, length, Euclidean bit, chain - and edit that one. Up to slot 24 |
 | Strip, dragged | Turn the pattern one step per sixteenth of the strip's travel, later to the right, earlier to the left |
 | Lights | Pads 1 and 3 blink while the mode is on; the strip's pulse lamp flashes on every hit |
 
@@ -35,6 +37,15 @@ that leaves is not a tap either.
 
 A turn works inside the slot's length; steps past the length stay where
 they are. An unused slot does not turn.
+
+A chain plays with the mode on or off: it is what the gate does whenever the
+option is on. Each member plays its own length; an unused member plays one
+open step and hands on, as an unused slot always did. Changing slot with key
+29 waits for the pattern playing to finish, then plays the new slot's chain
+from its first member; key 29 on the slot whose chain is playing changes
+nothing. Pad 3 makes a chain quick to fill: copy, change the copy, copy
+again, then chain the first slot over as many as you made. A slot past 24
+has no chain (it is 1).
 
 The hits are spread by the even-spacing rule: step i (counting from 0)
 sounds when `(i * hits) mod length < hits`. That is Bjorklund's pattern or
@@ -67,7 +78,7 @@ they stand in staging instead of as zeros:
 | Record | Staged at | What |
 |---|---|---|
 | `0x288..0x2a7` | `0x6d08 + slot` | one byte a slot: bit 7 set while the slot is Euclidean; bits 0..6 zero (kept for later stages) |
-| `0x014..0x01f` | `0x6a94..0x6a9f` | zero (kept for later stages) |
+| `0x014..0x01f` | `0x6a94..0x6a9f` | the chains of slots 1-24, chain - 1 in a nibble each: slot n's in byte n / 2, the low nibble for an even n (counting from 0) |
 
 The number of hits is not stored: it is the steps the slot has. Neither is
 the turn: when the length changes, the turn is found again as the smallest
@@ -98,13 +109,15 @@ a drawn slot (the next length change keeps the steps and clears the bit).
 | `rhythm_pads` | `0x80024d80` | per scan in the mode: the taps, the strip drag, the lamp; holds the latch's and the sequencer's hold counts at zero |
 | `rhythm_rot` | `0x80024f10` | turns the slot being edited one step either way |
 | `rhythm_load` | `0x80024fa0` | settings_reload's pool word: settings_copy_top, then the reserved runs out of the record |
+| `rhythm_chain` | `0x80024fe0` | a slot's chain, get and set; the next slot at a wrap; pad 3's copy |
 
 RAM `0x6d60`, zeroed at every boot: +0 mode, +1 hold fired, +2 hold count
 (halfword), +4 slot edited, +5 slot playing, +6 frozen pad, +7 pad standing
 with no pad held, +8 pad 2's last level, +9 bank changed, +0xa the pads held
 since none was (bits, pad 1 = 1), +0xb the strip is being dragged, +0xc
 where the drag last turned the pattern (halfword, strip units), +0xe the hit
-lamp's countdown (8 scans, 40 ms).
+lamp's countdown (8 scans, 40 ms), +0xf the chain member playing, counted
+from its head, +0x10 the head, the slot whose chain is playing.
 
 The hit lamp is LED channel 7, the strip's pulse lamp (the factory lights it
 for the strip's pulse and blinks it in strip calibration). While the strip
@@ -120,7 +133,11 @@ with the turn kept, pads 1 and 4 on the lift, the strip drag a sixteenth at
 a time in both directions, a drawn step clearing the Euclidean bit, pad 2 on
 the lift, pads 2 + 3 and 1 + 4 doing nothing (the latch state unchanged),
 pad 4 held not counting the sequencer's hold, an unused slot not turning,
-and the lamp's countdown in and out of the mode. `SettingsRegression`
+and the lamp's countdown in and out of the mode. `rhythmChain` covers a
+chain of three playing in turn each at its own length, key 29 mid-pattern
+waiting for the wrap and starting the new chain from its head, the limits
+(16, slot 32, none from 25), an unused member, and pad 3's copy on the lift
+up to slot 24. `SettingsRegression`
 (`tools/test_persistence.py`) commits the reserved runs, power-cycles,
 and checks `0x3f01` and `0x3f02` (`rhythmKeeps`), and that rhythm_boot
 zeroes its 32 bytes. `0x80005b6a` sets the touch flag at state+0x239 and
