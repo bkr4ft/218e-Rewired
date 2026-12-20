@@ -71,6 +71,9 @@ PROFILES: dict[str, dict] = {
     # mask's width instead of the pattern's own would show.
     "patterns": {**OFFSET, **TRN, "knob2": '"patterns"', "quantize_presets": False,
                  "arp_patterns": '["x...x...x...x...", "x.x.x.x.", ["xx..", 4]]'},
+    # The pads 1+3 rhythm editor on, over knob 2's spacing: the pattern
+    # gates the arp whatever knob 2 does, so it is not the patterns role.
+    "rhythm": {**OFFSET, **TRN, "rhythm_mode": True},
     # A map whose period is not twelve keys: 24 quarter tones to the octave,
     # one per key (audit 038711a, F13).
     "kbm": {**OFFSET, "alternate_tunings": '[["tunings/24TET.scl", "tunings/24TET-full.kbm"]]'},

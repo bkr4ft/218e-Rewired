@@ -623,7 +623,7 @@ var UNSENT_WAIT = run('UNSENT_CHECK_MS'), SENT_WAIT = run('SENT_LINGER_MS');
     check('the send beacon carries the download’s option summary under options',
           beacon.posted.length === 2 && beacon.posted[0][0] === 'settings-beacon'
           && JSON.stringify(sendBody.options) === JSON.stringify(JSON.parse(JSON.stringify(summary)))
-          && Object.keys(sendBody.options).length === 17,
+          && Object.keys(sendBody.options).length === 18,
           JSON.stringify(sendBody));
     check('and never a pattern, a tuning or a table, only their counts',
           typeof sendBody.options.arp_patterns === 'number'

@@ -23,7 +23,7 @@ import struct
 import zlib
 
 MARKER = 0x32313853          # "218S", committed; erased (0xffffffff) until then
-VERSION = 2                  # layout 2 (2026-09-23): cells 16..27 are the options
+VERSION = 2                  # layout 2 (2026-09-23): cells 16..28 are the options
 HEADER = 0x10                # marker, version, length, generation, CRC
 PAYLOAD = 0x298              # from offset 0x10 to the end
 LENGTH = HEADER + PAYLOAD    # 0x2a8
@@ -35,7 +35,7 @@ LIVE = 0x6D28                # RAM; the low byte of cells 16..31, as booted
 # shifted by MIRROR - NUMBERS.
 IMAGE_MARKER = 0x10          # the image's init_marker, halfword
 OCTAVE_UNITS = 0x12          # the period the image was built for, halfword
-NUMBERS = 0x20               # 32 halfwords: eleven numbers, the options at 16..27
+NUMBERS = 0x20               # 32 halfwords: eleven numbers, the options at 16..28
 PITCH = 0x60                 # 80 halfwords; the 80th was a pad until 3.2
 TUNING = 0x100               # three slots of 32 halfwords
 PERIOD_KEYS = 0x1C0          # 3 halfwords and a pad
@@ -77,7 +77,7 @@ NUMBER_LIST = (
     ("octave_units", 484, 100, 2000),
 )
 
-# The option cells, 16..27: one halfword each, an index into the choices,
+# The option cells, 16..28: one halfword each, an index into the choices,
 # which are the page's own option values in the page's order.  The default
 # is the first choice the config gives, and a build writes its config's
 # value into the image as the baked default, exactly as it bakes a table.
@@ -94,6 +94,11 @@ OPTION_LIST = (
     ("quantize_presets", (False, True), True),
     ("portamento_in", ("portamento", "transpose"), "transpose"),
     ("alternate_tunings", (False, True), False),
+    # Cell 28: the pads 1+3 hold that edits the arpeggiator's step patterns
+    # from the keys.  Appended, not inserted, so every earlier cell keeps its
+    # address and a record committed before it existed still validates: its
+    # cell 28 is the reserved zero, which is this option's off.
+    ("rhythm_mode", (False, True), False),
 )
 OPTION_CELL = 16
 OPTION_INDEX = {name: OPTION_CELL + i for i, (name, _choices, _default) in enumerate(OPTION_LIST)}

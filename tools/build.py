@@ -1220,6 +1220,7 @@ MARKER_EXCLUDES = frozenset({
     "arp_pattern_bank", "arp_pattern_len",
     "latching_arp", "sequencer", "quantize_presets", "portamento_in",
     "pressure_fix", "pressure_portamento", "clock_divide", "alternate_tunings",
+    "rhythm_mode",
     # And the record's own data, since 2026-09-23 (the owner's criterion:
     # every setting over MIDI): the record bounds-checks all of it, the
     # period included, which is number cell 10 and read by every octave
@@ -1473,6 +1474,8 @@ RAM_REGIONS = [
     (0x6D46, 0x6D48, "MIDI clock: the millisecond count at the last clock or Start"),
     # midi_thru_boot empties it at every boot, before the UART or USB can fill it.
     (0x6D48, 0x6D52, "MIDI thru: queue head, tail and eight realtime bytes for MIDI out"),
+    # rhythm_boot zeroes all sixteen at every boot, before the first scan.
+    (0x6D60, 0x6D70, "rhythm edit mode: the mode, the hold, the slots edited and playing, the frozen pad"),
     # Above the declared map, in RAM nothing else reaches: measured on
     # 2026-09-13, the deepest stack across a sounding scan, preset and jack
     # movement, a completed take with its flash save and a cold boot came to
@@ -2759,17 +2762,18 @@ def main() -> None:
     summary.append(f"  {'portamento_in.transpose':28s} {bool(get(cfg, 'portamento_in.transpose'))!r}  (option cell; every cave built)")
     summary.append(f"  {'pressure_fix':28s} {not cfg.get('_pressure_factory')!r}  (option cell; every cave built)")
     summary.append(f"  {'portamento.pressure_blend':28s} {bool(get(cfg, 'portamento.pressure_blend'))!r}  (option cell; every cave built)")
+    summary.append(f"  {'arp.rhythm_mode':28s} {bool(cfg['arp'].get('rhythm_mode'))!r}  (option cell; every cave built)")
     blocks["arp_swing"] = True
     # Quantized randomness takes the randomiser's hook the way swing does;
     # the pool word at 0x80019d40 names whichever of the three is built.
     blocks["arp_quantized"] = True
-    # The option cells, 16..27 of the settings mirror (docs/PLAN-SETTINGS-2.md):
+    # The option cells, 16..28 of the settings mirror (docs/PLAN-SETTINGS-2.md):
     # the config's own choices, baked into the image as its defaults the way
     # a table is, and written into the record beside the numbers.  Stage 2
     # phase A: the cells exist, load, dump and commit; nothing reads them
     # yet, so every option is still decided by the blocks above.  The
     # encodings are SETTINGS.OPTION_LIST's, the page's values in the page's
-    # order, and buildlib.js's computeNumbers derives the same twelve.
+    # order, and buildlib.js's computeNumbers derives the same thirteen.
     knobs = cfg["knobs"]
     cfg["_numbers"].update(SETTINGS.option_cells({
         "latching_arp": get(cfg, "arp.switch") == "latch",
@@ -2785,6 +2789,7 @@ def main() -> None:
         "quantize_presets": bool(get(cfg, "presets.quantize")),
         "portamento_in": "transpose" if get(cfg, "portamento_in.transpose") else "portamento",
         "alternate_tunings": not factory_tunings,
+        "rhythm_mode": bool(cfg["arp"].get("rhythm_mode")),
     }))
     summary.append(f"  {'knob2.mode':28s} {k2!r}"
                    + (f"  ({len(bank)} patterns)" if k2 == "patterns" else ""))

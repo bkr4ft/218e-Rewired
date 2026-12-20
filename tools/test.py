@@ -1927,6 +1927,15 @@ def test_option_messages() -> None:
     # Stage 2 phase E: the quantiser's cave and pool word are in every image
     # and the option cell decides at boot, so neither setting names them any
     # more; the cell carries the choice, which the record tests pin.
+    raises("rhythm_mode takes only true or false",
+           lambda: _options.check({"rhythm_mode": "yes"}), "rhythm_mode must be true or false")
+    check("rhythm_mode = true asks for the pads 1+3 editor",
+          _options.expand({"rhythm_mode": True})["arp"]["rhythm_mode"] is True)
+    check("rhythm_mode = false leaves knob 2 the rhythm's only owner",
+          _options.expand({"rhythm_mode": False})["arp"]["rhythm_mode"] is False)
+    # Default OFF, in the config, options.py and buildlib.js alike.
+    check("leaving rhythm_mode out leaves the editor off",
+          _options.expand({})["arp"]["rhythm_mode"] is False)
     check("the quantiser's cave and pool word are no longer a build-time gate",
           all(k not in flags for flags in (on, off)
               for k in ("preset_quantize", "preset_quantize_pool")))
@@ -2233,26 +2242,31 @@ def test_settings_record() -> None:
           rec[0x20:0x34].hex())
     check("cell 10 is the period", rec[0x34:0x36] == (484).to_bytes(2, "big"))
     check("cells 11..15 are zero", rec[0x36:0x40] == bytes(10))
-    # The option cells, 16..27, at 0x40: what the page's option values
+    # The option cells, 16..28, at 0x40: what the page's option values
     # index to, in the page's order; every option left out is its default.
     check("the option cells default to the config's defaults",
-          rec[0x40:0x58] == bytes.fromhex("0001 0000 0000 0000 0000 0001 0001 0001 0001 0001 0001 0000".replace(" ", "")),
-          rec[0x40:0x58].hex())
-    check("cells 27..31 are zero", rec[0x58:0x60] == bytes(8))
+          rec[0x40:0x5a] == bytes.fromhex("0001 0000 0000 0000 0000 0001 0001 0001 0001 0001 0001 0000 0000".replace(" ", "")),
+          rec[0x40:0x5a].hex())
+    check("cells 29..31 are zero", rec[0x5a:0x60] == bytes(6))
     chosen = S.option_cells({"latching_arp": False, "knob1": "orders", "knob2": "patterns",
                              "knob3": "factory", "knob4": "trn", "sequencer": False,
                              "clock_divide": False, "pressure_fix": True,
                              "pressure_portamento": False, "quantize_presets": False,
-                             "portamento_in": "portamento"})
+                             "portamento_in": "portamento", "rhythm_mode": True})
     rec2 = S.record(dict(numbers, **chosen), tables, True, 0xb007, 484)
     check("option cells carry the page's choices as indices",
-          rec2[0x40:0x58] == bytes.fromhex("0000 0001 0003 0001 0001 0000 0000 0001 0000 0000 0000 0000".replace(" ", "")),
-          rec2[0x40:0x58].hex())
+          rec2[0x40:0x5a] == bytes.fromhex("0000 0001 0003 0001 0001 0000 0000 0001 0000 0000 0000 0000 0001".replace(" ", "")),
+          rec2[0x40:0x5a].hex())
+    # Cell 28 is appended: a record committed before it existed carries the
+    # reserved zero there, which reads back as rhythm_mode off.
+    check("rhythm_mode is cell 28, mirror 0x6838",
+          S.OPTION_INDEX["rhythm_mode"] == 28 and S.MIRROR + 2 * 28 == 0x6838
+          and S.CELL_LIST[28] == ("rhythm_mode", 0, 0, 1), str(S.CELL_LIST[28]))
     check("and parse names them again", S.parse(rec2)["options"] == {
         "latching_arp": False, "knob1": "orders", "knob2": "patterns", "knob3": "factory",
         "knob4": "trn", "sequencer": False, "clock_divide": False, "pressure_fix": True,
         "pressure_portamento": False, "quantize_presets": False, "portamento_in": "portamento",
-        "alternate_tunings": False},
+        "alternate_tunings": False, "rhythm_mode": True},
         str(S.parse(rec2)["options"]))
     raises("an option outside its choices is refused",
            lambda: S.option_cells({"knob2": "random"}), "knob2")

@@ -41,6 +41,7 @@ VARIANTS: list[tuple[str, list[tuple[str, str]]]] = [
     ("one_volt",              [(r"^volts_per_octave = 1.2", "volts_per_octave = 1.0")]),
     ("offset",                [(r"^pitch_offset = false", "pitch_offset = true")]),
     ("quantize_presets_off",  [(r"^quantize_presets = true", "quantize_presets = false")]),
+    ("rhythm_mode_on",        [(r"^rhythm_mode = false", "rhythm_mode = true")]),
     ("pressure_off",          [(r"^pressure_fix = true", "pressure_fix = false"),
                                (r"^pressure_portamento = true", "pressure_portamento = false")]),
     ("portamento_off",        [(r"^pressure_portamento = true", "pressure_portamento = false")]),

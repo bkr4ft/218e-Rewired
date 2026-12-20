@@ -55,7 +55,7 @@ const REAL = {
   sequencer: true, clock_divide: false, pitch_offset: false,
   knob1: 'orders', knob2: 'patterns', knob3: 'octaves', knob4: 'factory',
   arp_patterns: 22, quantize_presets: true, portamento_in: 'transpose',
-  nth_today: 3
+  rhythm_mode: true, nth_today: 3
 };
 
 // What a page from before the 2.x options sends: the first nine values and
@@ -74,7 +74,7 @@ const OLD = {
   check('its answer carries no body', res.status === 204, `status ${res.status}`);
   check('the options land in order',
         p && p.blobs.join(',') === 'win,2.2.0,1.2,orders,patterns,octaves,factory,transpose'
-        && p.doubles.join(',') === '1,1,1,0,3,1,1,0,0,22,1,3',
+        && p.doubles.join(',') === '1,1,1,0,3,1,1,0,0,22,1,3,1',
         p && `${p.blobs} / ${p.doubles}`);
 
   // The same download, in the form the dashboard can read without a token.
@@ -95,6 +95,7 @@ const OLD = {
         && k.opts.metadata.patterns === 22
         && k.opts.metadata.quantize_presets === 1
         && k.opts.metadata.portamento_in === 'transpose'
+        && k.opts.metadata.rhythm_mode === 1
         && k.opts.metadata.nth_today === 3,
         k && JSON.stringify(k.opts.metadata));
   check('and it is small enough for KV metadata',
@@ -117,10 +118,10 @@ const OLD = {
         && p.doubles.slice(0, 6).join(',') === '1,1,1,0,3,1',
         `${p.blobs} / ${p.doubles}`);
   check('an unreported flag is -1, not off',
-        p.doubles.slice(6).join(',') === '-1,-1,-1,-1,-1,-1'
+        p.doubles.slice(6).join(',') === '-1,-1,-1,-1,-1,-1,-1'
         && m.sequencer === -1 && m.clock_divide === -1
         && m.pitch_offset === -1 && m.patterns === -1
-        && m.quantize_presets === -1 && m.nth_today === -1,
+        && m.quantize_presets === -1 && m.nth_today === -1 && m.rhythm_mode === -1,
         `${p.doubles.slice(6)} / ${JSON.stringify(m)}`);
   check('an unreported knob role is empty, not factory',
         p.blobs.slice(3).join(',') === ',,,,' && m.knob1 === '' && m.knob4 === ''
@@ -569,7 +570,7 @@ const SENT_OPTIONS = Object.fromEntries(Object.entries(REAL)
     !['platform', 'version', 'nth_today'].includes(k));
   const differ = optionKeys.filter((k) => m[k] !== b[k]);
   check('a send\'s options land exactly as a download\'s do',
-        optionKeys.length === 17 && differ.length === 0,
+        optionKeys.length === 18 && differ.length === 0,
         `${optionKeys.length} option fields; differ: ${differ.join(', ')}`);
   check('beside the send\'s own fields, untouched',
         m.action === 'send' && m.outcome === 'ok' && m.version === '3.0.0'

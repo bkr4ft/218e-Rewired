@@ -263,6 +263,9 @@ CONFIGS = [
                              {"quantize_presets": False}),
     ("portamento_factory", [(r'^portamento_in = .*', 'portamento_in = "portamento"')],
                            {"portamento_in": "portamento"}),
+    # The rhythm editor's default is off, so on is the build worth comparing.
+    ("rhythm_mode_on",    [(r"^rhythm_mode = .*", "rhythm_mode = true")],
+                          {"rhythm_mode": True}),
     ("tunings_one",       [(r"^alternate_tunings = false",
                             'alternate_tunings = ["tunings/12TET.scl"]')],
                           {"alternate_tunings": scala(["tunings/12TET.scl"])}),

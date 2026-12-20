@@ -99,7 +99,12 @@ function assembleProgram() {
 
         // The key selector: the dispatcher, for the factory's pool word and
         // the sequencer's alike, so the two can never disagree.
-        var arpSelector = kbSel;
+        // Rhythm edit mode (option cell 28, live byte 0x6d34): with it on
+        // the selector goes through rhythm_select first, so the slot that
+        // key 29 picked gates the arp whatever knob 2 does.
+        var rmBoot = 0x80024600, rmSel = 0x80024620, rmGate = 0x80024640;
+        var rmKey = 0x80024700, rmEdit = 0x80024740, rmScan = 0x80024840, rmEnd = 0x80024a60;
+        var arpSelector = block("rhythm_select") ? rmSel : kbSel;
 
         // The settings caves (docs/PLAN-SETTINGS.md, docs/PLAN-SETTINGS-2.md)
         // as constants, so a cave that grows moves as one edit, declared
@@ -8096,7 +8101,7 @@ function assembleProgram() {
         emit("LDM SP++,R7,PC");
         padTo(0x8001dfa0);
         word(0x8001ab60);
-        word(sqcEntry);
+        word(block("rhythm_boot") ? rmBoot : sqcEntry); // rhythm_boot zeroes its RAM, then seq_restart_clear
         finish("seq_restart_init", 0x8001dfa8);
 
         begin(0x8001dfa8);
@@ -10475,7 +10480,9 @@ function assembleProgram() {
         word(0x8001b180);              // the sequencer chord
         word(0x8001b980);              // the external clock, per scan
         padTo(0x8001a52c);
-        word(poScanEntry);              // pad_octave_scan, then latch_state (0x8001e600)
+        // rhythm_scan calls pad_octave_scan first, then the pads 1 and 3
+        // hold and the rhythm editor's pads and lights.
+        word(block("rhythm_scan") ? rmScan : poScanEntry); // pad_octave_scan, then latch_state (0x8001e600)
         padTo(0x8001a534);
         word(0x00003560); // global state base
         finish("scan_housekeeping", 0x8001a53c);
@@ -11740,7 +11747,7 @@ function assembleProgram() {
         halfword(0);    halfword(1);      // 25 quantize_presets
         halfword(0);    halfword(1);      // 26 portamento_in: portamento, transpose
         halfword(0);    halfword(1);      // 27 alternate_tunings: off, on
-        halfword(0);    halfword(0);      // 28
+        halfword(0);    halfword(1);      // 28 rhythm_mode: off, on
         halfword(0);    halfword(0);      // 29
         halfword(0);    halfword(0);      // 30
         halfword(0);    halfword(0);      // 31
@@ -11776,7 +11783,8 @@ function assembleProgram() {
         halfword(number("quantize_presets", 1, 0, 1));
         halfword(number("portamento_in", 1, 0, 1));
         halfword(number("alternate_tunings", 0, 0, 1));
-        halfword(0); halfword(0); halfword(0); halfword(0);
+        halfword(number("rhythm_mode", 0, 0, 1));
+        halfword(0); halfword(0); halfword(0);
         finish("settings_numbers", nmEnd);
 
         // Restart, for NRPN 0x3f04 with the key: the watchdog, enabled with
@@ -15323,6 +15331,464 @@ function assembleProgram() {
         finish("settings_copy_top", sctEnd);
         }        padOctaveCaves();
 
+        // Rhythm edit mode, stage 1 (option cell 28, live byte 0x6d34).
+        //
+        // Hold pads 1 and 3 together - and no other pad - for
+        // chord_hold_scans scans, the same second the sequencer's pad 4 hold
+        // takes, to go in, and again to come out.  Every chord with pad 4 in
+        // it is the sequencer's and pads 2 and 3 are the latch's; 1 and 3 is
+        // used by neither Rewired nor the factory, and all four pads (Euro
+        // mode, factory reset) pass through it on the way down, so a third
+        // pad joining zeroes the count.  A hold whose knob moved under pad 1
+        // or 3 is a preset edit and fires nothing.  It goes in only out of
+        // edit mode, not while the sequencer records, and with the arp
+        // engaged: the patterns gate the arp, and the swallowed presses below
+        // are only harmless where seq_noteon_mute already swallows them.
+        //
+        // In the mode the keys play nothing.  A press reaches rhythm_edit in
+        // place of the note-on: keys 1-16 toggle that step of the slot being
+        // edited; with key 25 under a finger a key 1-24 sets the length,
+        // with key 29 under a finger a key 1-24 picks the slot.  Keys 26-28
+        // are kept for hits, span and chain.  Pad 2 clears the slot.  The
+        // pads' selection is frozen at the one standing before the chord,
+        // as seq_chord freezes it, and pad 1 and 3 blink.  Leaving commits
+        // the settings mirror, which holds the bank, when anything changed.
+        //
+        // The slot that plays changes only when the playing pattern wraps,
+        // so a new slot lands on the bar; an unused slot (length 0) plays
+        // every step and hands over at once.
+        //
+        // RAM at 0x6d60: +0 the mode, +1 the hold has fired, +2 the hold
+        // count (halfword), +4 the slot being edited, +5 the slot playing,
+        // +6 the frozen pad, +7 the pad standing while no pad is held,
+        // +8 last scan's level of pad 2, +9 the bank changed.  Zeroed at
+        // every boot by rhythm_boot.
+        function rhythmCaves() {        // rhythm_boot: in seq_restart_init's pool word, ahead of
+        // seq_restart_clear, which it tail-calls.  A leaf, R8..R10 spent,
+        // as seq_restart_clear's own contract.
+        begin(rmBoot);
+        emit("MOV R8,0x0");
+        emit("MOV R9,0x6d60");
+        emit("ST.W R9[0x0],R8");
+        emit("ST.W R9[0x4],R8");
+        emit("ST.W R9[0x8],R8");
+        emit("ST.W R9[0xc],R8");
+        emit(StringFormat("LDDPC R8,0x%x", rmBoot + 0x1c));
+        emit("MOV PC,R8");
+        padTo(rmBoot + 0x1c);
+        word(sqcEntry);                 // seq_restart_clear
+        finish("rhythm_boot", rmSel);
+
+        // rhythm_select: the arp's key selector for the factory's pool word
+        // and the sequencer's.  With the option on, the rhythm gate;
+        // otherwise knob_selector_dispatch exactly as before.  R8 spent, as
+        // that dispatcher spends it.
+        begin(rmSel);
+        emit("MOV R8,0x6d34");
+        emit("LD.UB R8,R8[0x0]");
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{eq} 0x%x", rmSel + 0x10));
+        emit(StringFormat("LDDPC R8,0x%x", rmSel + 0x18));
+        emit("MOV PC,R8");
+        padTo(rmSel + 0x10);
+        emit(StringFormat("LDDPC R8,0x%x", rmSel + 0x1c));
+        emit("MOV PC,R8");
+        padTo(rmSel + 0x18);
+        word(rmGate);                   // rhythm_gate
+        word(kbSel);                    // knob_selector_dispatch
+        finish("rhythm_select", rmGate);
+
+        // rhythm_gate: arp_pattern_gate's rule on the slot playing.  R12 =
+        // the selector's argument; answers the selector's key, or -1 for a
+        // rest, which the caller already treats as nothing held.  The step
+        // cell at 0x6150 is the pattern gate's; the two never run together.
+        // A slot with length 0 is unused and every step sounds; a used slot
+        // with an empty mask is a silent bar.
+        var gHave = rmGate + 0x40, gA = rmGate + 0x50, gB = rmGate + 0x68;
+        var gShr = rmGate + 0x78, gBit = rmGate + 0x80, gHit = rmGate + 0x90;
+        var gRest = rmGate + 0xa0, gPool = rmGate + 0xb8;
+        begin(rmGate);
+        emit("STM --SP,R0,R1,R2,R7,LR");
+        emit("MOV R7,SP");
+        emit("MOV R0,R12");             // the caller's argument
+        emit("MOV R1,0x6d60");
+        emit("LD.UB R8,R1[0x5]");       // the slot playing
+        emit("MOV R10,0x69a8");         // the bank, in the settings mirror
+        emit("ADD R10,R10,R8 << 0x2");
+        emit("LD.UH R2,R10[0x0]");
+        emit("LD.UH R11,R10[0x2]");
+        emit("LSL R11,0x10");
+        emit("OR R2,R11");              // the 32 steps
+        emit("MOV R10,0x6a28");         // the lengths
+        emit("ADD R10,R10,R8 << 0x1");
+        emit("LD.UH R9,R10[0x0]");
+        emit("CP.W R9,0x0");
+        emit(StringFormat("BR{ne} 0x%x", gHave));
+        // Unused: the slot asked for takes over now, from its first step.
+        emit("LD.UB R8,R1[0x4]");
+        emit("ST.B R1[0x5],R8");
+        emit("MOV R8,0x0");
+        emit("MOV R10,0x6150");
+        emit("ST.H R10[0x0],R8");
+        emit(StringFormat("RJMP 0x%x", gHit));
+        padTo(gHave);
+        emit("MOV R10,0x6150");
+        emit("LD.UH R8,R10[0x0]");      // this step
+        emit("CP.W R8,R9");
+        emit(StringFormat("BR{lt} 0x%x", gA));
+        emit("MOV R8,0x0");             // a length shortened under it
+        padTo(gA);
+        emit("MOV R12,R8");
+        emit("SUB R12,-0x1");
+        emit("CP.W R12,R9");
+        emit(StringFormat("BR{lt} 0x%x", gB));
+        emit("MOV R12,0x0");            // the wrap: the slot asked for plays next
+        emit("LD.UB R11,R1[0x4]");
+        emit("ST.B R1[0x5],R11");
+        padTo(gB);
+        emit("ST.H R10[0x0],R12");
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{eq} 0x%x", gBit));
+        padTo(gShr);
+        emit("LSR R2,0x1");
+        emit("SUB R8,0x1");
+        emit(StringFormat("BR{gt} 0x%x", gShr));
+        padTo(gBit);
+        emit("BFEXTU R2,R2,0x0,0x1");
+        emit("CP.W R2,0x0");
+        emit(StringFormat("BR{eq} 0x%x", gRest));
+        padTo(gHit);
+        emit("MOV R12,R0");             // a hit: the selector answers
+        emit(StringFormat("MCALL PC[0x%x]", gPool));
+        emit("LDM SP++,R0,R1,R2,R7,PC");
+        padTo(gRest);
+        emit("MOV R12,0x0");
+        emit("SUB R12,0x1");            // a rest
+        emit("LDM SP++,R0,R1,R2,R7,PC");
+        padTo(gPool);
+        word(kbK1);                     // knob1_dispatch: the blend, the zones, or the factory selector
+        finish("rhythm_gate", rmKey);
+
+        // rhythm_key: the note-on pool word.  In the mode a press goes to
+        // rhythm_edit and no further - no note, no held count, no latch
+        // toggle, no press-order entry, exactly what seq_noteon_mute does
+        // with the arp engaged, which the mode requires.  Otherwise the
+        // wrapper the pool word named before.  R8 and R9 kept, as
+        // seq_noteon_mute keeps them; R12 = the key, left alone.
+        var kPass = rmKey + 0x20, kDone = rmKey + 0x2c, kPool = rmKey + 0x38;
+        begin(rmKey);
+        emit("STM --SP,R7,R8,R9,LR");
+        emit("MOV R7,SP");
+        emit("MOV R8,0x6d34");
+        emit("LD.UB R8,R8[0x0]");
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{eq} 0x%x", kPass));
+        emit("MOV R8,0x6d60");
+        emit("LD.UB R8,R8[0x0]");
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{eq} 0x%x", kPass));
+        emit(StringFormat("MCALL PC[0x%x]", kPool + 4));   // rhythm_edit
+        emit(StringFormat("RJMP 0x%x", kDone));
+        padTo(kPass);
+        emit("LD.W R8,R7[0x4]");        // R8 and R9 as the caller had them
+        emit("LD.W R9,R7[0x8]");
+        emit(StringFormat("MCALL PC[0x%x]", kPool));       // the note-on as before
+        padTo(kDone);
+        emit("LDM SP++,R7,R8,R9,PC");
+        padTo(kPool);
+        word(block("seq_pitch") ? 0x8001b330 : 0x80018d00);
+        word(rmEdit);
+        finish("rhythm_key", rmEdit);
+
+        // rhythm_edit: R12 = the key pressed, 0..28.  Which parameter key
+        // is under a finger comes from the factory's touch flags
+        // (state+0x239, 29 bytes), which follow fingers and nothing else, so
+        // a key whose press was swallowed still reads as held.  Keeps R10
+        // to R12; R8 and R9 are rhythm_key's.
+        var eLoop = rmEdit + 0x20, eNext = rmEdit + 0x40, ePdone = rmEdit + 0x48;
+        var eT1 = rmEdit + 0x80, eSh = rmEdit + 0x90, eShd = rmEdit + 0xa0;
+        var eParam = rmEdit + 0xb0, eP2 = rmEdit + 0xc8, eDirty = rmEdit + 0xd8;
+        var eOut = rmEdit + 0xe0;
+        begin(rmEdit);
+        emit("STM --SP,R0,R1,R2,R7,R10,R11,R12,LR");
+        emit("MOV R7,SP");
+        emit("MOV R1,0x6d60");
+        emit("MOV R0,R12");             // the key
+        emit("MOV R2,0x0");             // the parameter key held, 0 for none
+        emit("MOV R10,0x18");           // key 25 is index 24
+        padTo(eLoop);
+        emit("CP.W R10,0x1d");
+        emit(StringFormat("BR{ge} 0x%x", ePdone));
+        emit("CP.W R10,R0");
+        emit(StringFormat("BR{eq} 0x%x", eNext));
+        emit("MOV R9,0x3799");          // state+0x239, the touch flags
+        emit("LD.UB R8,R9[R10 << 0x0]");
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{eq} 0x%x", eNext));
+        emit("MOV R2,R10");
+        emit(StringFormat("RJMP 0x%x", ePdone));
+        padTo(eNext);
+        emit("SUB R10,-0x1");
+        emit(StringFormat("RJMP 0x%x", eLoop));
+        padTo(ePdone);
+        emit("CP.W R0,0x18");
+        emit(StringFormat("BR{ge} 0x%x", eOut));   // keys 25-29 themselves enter nothing
+        emit("LD.UB R9,R1[0x4]");       // the slot being edited
+        emit("CP.W R2,0x0");
+        emit(StringFormat("BR{ne} 0x%x", eParam));
+        // A step: keys 1-16.  An unused slot becomes 16 empty steps first.
+        emit("CP.W R0,0x10");
+        emit(StringFormat("BR{ge} 0x%x", eOut));
+        emit("MOV R10,0x6a28");
+        emit("ADD R10,R10,R9 << 0x1");
+        emit("LD.UH R8,R10[0x0]");
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{ne} 0x%x", eT1));
+        emit("MOV R8,0x10");
+        emit("ST.H R10[0x0],R8");
+        emit("MOV R10,0x69a8");
+        emit("ADD R10,R10,R9 << 0x2");
+        emit("MOV R8,0x0");
+        emit("ST.H R10[0x0],R8");
+        emit("ST.H R10[0x2],R8");
+        padTo(eT1);
+        emit("MOV R10,0x69a8");
+        emit("ADD R10,R10,R9 << 0x2");
+        emit("MOV R11,0x1");
+        emit("MOV R8,R0");
+        padTo(eSh);
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{eq} 0x%x", eShd));
+        emit("LSL R11,0x1");
+        emit("SUB R8,0x1");
+        emit(StringFormat("RJMP 0x%x", eSh));
+        padTo(eShd);
+        emit("LD.UH R8,R10[0x0]");      // steps 1-16 are the low halfword
+        emit("EOR R8,R11");
+        emit("ST.H R10[0x0],R8");
+        emit(StringFormat("RJMP 0x%x", eDirty));
+        padTo(eParam);
+        emit("CP.W R2,0x18");
+        emit(StringFormat("BR{ne} 0x%x", eP2));
+        // Key 25 held: the length is the key, 1-24.
+        emit("MOV R10,0x6a28");
+        emit("ADD R10,R10,R9 << 0x1");
+        emit("MOV R8,R0");
+        emit("SUB R8,-0x1");
+        emit("ST.H R10[0x0],R8");
+        emit(StringFormat("RJMP 0x%x", eDirty));
+        padTo(eP2);
+        emit("CP.W R2,0x1c");
+        emit(StringFormat("BR{ne} 0x%x", eOut));   // 26-28: later stages
+        // Key 29 held: the slot, 1-24.  Edited at once, played at the wrap.
+        emit("ST.B R1[0x4],R0");
+        emit(StringFormat("RJMP 0x%x", eOut));
+        padTo(eDirty);
+        emit("MOV R8,0x1");
+        emit("ST.B R1[0x9],R8");
+        padTo(eOut);
+        emit("LDM SP++,R0,R1,R2,R7,R10,R11,R12,PC");
+        finish("rhythm_edit", rmScan);
+
+        // rhythm_scan: scan_housekeeping's pool word, in pad_octave_scan's
+        // place, which it calls first.  R0 the state base, R1 the RAM, R2
+        // the pad levels, R3 the held pads as bits (pad 1 = 1 .. pad 4 = 8).
+        var sS1 = rmScan + 0x60, sCh = rmScan + 0x70, sEnter = rmScan + 0xc0;
+        var sFired = rmScan + 0x100, sExit = rmScan + 0x110, sExitPad = rmScan + 0x130;
+        var sMode = rmScan + 0x140, sClr = rmScan + 0x180, sFrz = rmScan + 0x1b0;
+        var sLeds = rmScan + 0x1c0, sOut = rmScan + 0x200, sPool = rmScan + 0x204;
+        var sH1 = rmScan + 0x30, sH2 = rmScan + 0x38, sH3 = rmScan + 0x40, sH4 = rmScan + 0x48;
+        begin(rmScan);
+        emit("STM --SP,R0,R1,R2,R3,R7,LR");
+        emit("MOV R7,SP");
+        emit(StringFormat("MCALL PC[0x%x]", sPool));            // pad_octave_scan
+        emit("MOV R8,0x6d34");
+        emit("LD.UB R8,R8[0x0]");
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{eq} 0x%x", sOut));
+        emit(StringFormat("LDDPC R0,0x%x", sPool + 4));         // global state base
+        emit("MOV R1,0x6d60");
+        emit("MOV R2,0x46f0");          // the factory's pad states, 2 and 3 held
+        emit("MOV R3,0x0");
+        emit("LD.UB R8,R2[0x0]");
+        emit("CP.W R8,0x2");
+        emit(StringFormat("BR{lt} 0x%x", sH1));
+        emit("SUB R3,-0x1");
+        padTo(sH1);
+        emit("LD.UB R8,R2[0x1]");
+        emit("CP.W R8,0x2");
+        emit(StringFormat("BR{lt} 0x%x", sH2));
+        emit("SUB R3,-0x2");
+        padTo(sH2);
+        emit("LD.UB R8,R2[0x2]");
+        emit("CP.W R8,0x2");
+        emit(StringFormat("BR{lt} 0x%x", sH3));
+        emit("SUB R3,-0x4");
+        padTo(sH3);
+        emit("LD.UB R8,R2[0x3]");
+        emit("CP.W R8,0x2");
+        emit(StringFormat("BR{lt} 0x%x", sH4));
+        emit("SUB R3,-0x8");
+        padTo(sH4);
+        // No pad held: the hold may fire again, and out of the mode the
+        // pad standing is the one the chord's own presses will not move.
+        emit("CP.W R3,0x0");
+        emit(StringFormat("BR{ne} 0x%x", sS1));
+        emit("ST.B R1[0x1],R3");
+        emit("LD.UB R8,R1[0x0]");
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{ne} 0x%x", sS1));
+        emit("LD.UB R8,R0[0x2ef]");
+        emit("ST.B R1[0x7],R8");
+        padTo(sS1);
+        emit("CP.W R3,0x5");            // pads 1 and 3, nothing else
+        emit(StringFormat("BR{eq} 0x%x", sCh));
+        emit("MOV R8,0x0");
+        emit("ST.H R1[0x2],R8");
+        emit(StringFormat("RJMP 0x%x", sMode));
+        padTo(sCh);
+        emit("LD.UB R8,R1[0x1]");
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{ne} 0x%x", sMode));  // this hold already fired
+        emit("LD.UH R8,R1[0x2]");
+        emit("SUB R8,-0x1");
+        emit("ST.H R1[0x2],R8");
+        emit("MOV R9,0x6810");          // settings cell 8, chord_hold_scans
+        emit("LD.UH R9,R9[0x0]");
+        emit("CP.W R8,R9");
+        emit(StringFormat("BR{lt} 0x%x", sMode));
+        emit("MOV R9,0x614a");          // the preset editor's following flags
+        emit("LD.UB R8,R9[0x0]");
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{ne} 0x%x", sFired));
+        emit("LD.UB R8,R9[0x2]");
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{ne} 0x%x", sFired));
+        emit("MOV R8,0x1");
+        emit("ST.B R1[0x1],R8");
+        emit("LD.UB R8,R1[0x0]");
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{ne} 0x%x", sExit));
+        padTo(sEnter);
+        emit("LD.UB R8,R0[0x39]");      // edit mode: the pads are presets
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{ne} 0x%x", sMode));
+        emit("MOV R9,0x6158");          // the sequencer's mode: 1 records
+        emit("LD.UB R8,R9[0x0]");
+        emit("CP.W R8,0x1");
+        emit(StringFormat("BR{eq} 0x%x", sMode));
+        emit("MOV R9,0x38a0");          // state+0x340/341 in one halfword
+        emit("LD.UH R8,R9[0x0]");
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{eq} 0x%x", sMode));  // the arp is off
+        emit("MOV R8,0x1");
+        emit("ST.B R1[0x0],R8");
+        emit("LD.UB R8,R1[0x7]");
+        emit("ST.B R1[0x6],R8");        // frozen at the pad before the chord
+        emit("LD.UB R8,R2[0x1]");
+        emit("ST.B R1[0x8],R8");        // pad 2 as it stands: no edge yet
+        emit(StringFormat("RJMP 0x%x", sMode));
+        padTo(sFired);
+        emit("MOV R8,0x1");
+        emit("ST.B R1[0x1],R8");
+        emit(StringFormat("RJMP 0x%x", sMode));
+        padTo(sExit);
+        // Out: the mode off, the bank committed if it changed, the lights
+        // repainted from the frozen pad.
+        emit("MOV R8,0x0");
+        emit("ST.B R1[0x0],R8");
+        emit("LD.UB R8,R1[0x9]");
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{eq} 0x%x", sExitPad));
+        emit("MOV R8,0x0");
+        emit("ST.B R1[0x9],R8");
+        emit("MOV R9,0x6a70");          // the settings commit request
+        emit("MOV R8,0x1");
+        emit("ST.B R9[0x0],R8");
+        padTo(sExitPad);
+        emit("LD.UB R12,R1[0x6]");
+        emit(StringFormat("MCALL PC[0x%x]", sPool + 8));        // select_pad
+        emit(StringFormat("RJMP 0x%x", sOut - 4));             // and flush
+        padTo(sMode);
+        emit("LD.UB R8,R1[0x0]");
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{eq} 0x%x", sOut));
+        // In the mode.  Edit mode or the arp switched off ends it.
+        emit("LD.UB R8,R0[0x39]");
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{ne} 0x%x", sExit));
+        emit("MOV R9,0x38a0");
+        emit("LD.UH R8,R9[0x0]");
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{eq} 0x%x", sExit));
+        // No double tap can complete: pad_octave_scan's windows and its tap
+        // in progress are forgotten every scan.
+        emit("MOV R9,0x6586");
+        emit("MOV R8,0x0");
+        emit("ST.H R9[0x2],R8");
+        emit("ST.H R9[0x4],R8");
+        emit("ST.B R9[0x9],R8");
+        // Pad 2 alone, on its press edge: clear the slot being edited.
+        emit("LD.UB R10,R2[0x1]");
+        emit("LD.UB R9,R1[0x8]");
+        emit("ST.B R1[0x8],R10");
+        emit("CP.W R3,0x2");
+        emit(StringFormat("BR{ne} 0x%x", sFrz));
+        emit("CP.W R9,0x2");
+        emit(StringFormat("BR{ge} 0x%x", sFrz));
+        padTo(sClr);
+        emit("LD.UB R9,R1[0x4]");
+        emit("MOV R10,0x69a8");
+        emit("ADD R10,R10,R9 << 0x2");
+        emit("MOV R8,0x0");
+        emit("ST.H R10[0x0],R8");
+        emit("ST.H R10[0x2],R8");
+        emit("MOV R10,0x6a28");
+        emit("ADD R10,R10,R9 << 0x1");
+        emit("LD.UH R8,R10[0x0]");
+        emit("CP.W R8,0x0");
+        emit(StringFormat("BR{ne} 0x%x", sClr + 0x28));
+        emit("MOV R8,0x10");            // a cleared unused slot is 16 silent steps
+        emit("ST.H R10[0x0],R8");
+        padTo(sClr + 0x28);
+        emit("MOV R8,0x1");
+        emit("ST.B R1[0x9],R8");
+        padTo(sFrz);
+        emit("LD.UB R12,R1[0x6]");
+        emit("LD.UB R8,R0[0x2ef]");
+        emit("CP.W R8,R12");
+        emit(StringFormat("BR{eq} 0x%x", sLeds));
+        emit(StringFormat("MCALL PC[0x%x]", sPool + 8));        // select_pad
+        padTo(sLeds);
+        // Pads 1 and 3 blink on seq_chord's shared counter, bit 6.
+        emit("MOV R8,0x615e");
+        emit("LD.UH R8,R8[0x0]");
+        emit("BFEXTU R3,R8,0x6,0x1");
+        emit("MOV R12,0x0");
+        emit("CP.W R3,0x0");
+        emit(StringFormat("BR{eq} 0x%x", sLeds + 0x20));
+        emit(StringFormat("MCALL PC[0x%x]", sPool + 12));       // led_set
+        emit("MOV R12,0x2");
+        emit(StringFormat("MCALL PC[0x%x]", sPool + 12));
+        emit(StringFormat("RJMP 0x%x", sOut - 4));
+        padTo(sLeds + 0x20);
+        emit(StringFormat("MCALL PC[0x%x]", sPool + 16));       // led_clear
+        emit("MOV R12,0x2");
+        emit(StringFormat("MCALL PC[0x%x]", sPool + 16));
+        padTo(sOut - 4);
+        emit(StringFormat("MCALL PC[0x%x]", sPool + 20));       // led_flush
+        padTo(sOut);
+        emit("LDM SP++,R0,R1,R2,R3,R7,PC");
+        padTo(sPool);
+        word(poScanEntry);              // pad_octave_scan, then latch_state
+        word(0x00003560);              // global state base
+        word(0x8000698c);              // select_pad(0..3)
+        word(0x80006808);              // led_set(ch)
+        word(0x800068cc);              // led_clear(ch)
+        word(0x8000673c);              // led_flush()
+        finish("rhythm_scan", rmEnd);
+        }        rhythmCaves();
+
         // Tuning applier and tables.  Selector lives at RAM 0x6090 - see the
         // edit-key blocks below for why it is not state+2 - and is carried in
         // the persistence record's byte 0x1a, so the slot a player left
@@ -16143,8 +16609,8 @@ function assembleProgram() {
         emit(StringFormat("MCALL PC[0x%x]", rgPool));
         finish("remote_guard_3", 0x800085de);
         wordPatch("note_on_pool", 0x80005e8c,
-            block("seq_pitch") ? 0x8001b330 : 0x80018d00,
-            "note-on pointer -> filter-reset wrapper");
+            block("rhythm_key") ? rmKey : (block("seq_pitch") ? 0x8001b330 : 0x80018d00),
+            "note-on pointer -> rhythm_key, then the filter-reset wrapper");
         // The keyboard over a running take: the two sites where the keyboard
         // takes the one voice - the press, and the note handed back to a key
         // still held when another is let go - end the note the sequencer is

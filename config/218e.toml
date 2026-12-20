@@ -189,6 +189,17 @@ quantize_presets = true
 # reads positive voltages.
 portamento_in = "transpose"
 
+# 14. RHYTHM EDIT MODE
+# Edit the arpeggiator's step patterns from the keys.  Hold pads 1 and 3
+# together for about a second to enter it.  Keys 1-16 then toggle the
+# sixteen steps of the selected pattern on and off; hold key 25 and tap a key
+# to set the pattern's length to that key's number; hold key 29 and tap a key
+# to pick which of the 24 pattern slots you are editing; pad 2 clears the
+# slot.  The selected pattern gates the arpeggiator whatever knob 2 does, so
+# it works alongside spacing, swing or quantized randomness.  false leaves
+# the pads 1+3 hold doing nothing and knob 2 choosing the rhythm on its own.
+rhythm_mode = true
+
 # Save the remapped preset voltages and sequence across power cycles.
 # Save a changed sequence when leaving record or clearing it; save a
 # changed preset when its pad is released. No idle or arp-off requirement.
@@ -225,7 +236,7 @@ version        = "3.3.1"
 # The image this configuration is expected to produce.  tools/test.py --golden
 # rebuilds and compares against it, so any unintended change in the assembly,
 # the generated tables or the patch set shows up as a test failure.
-golden_sha256  = "592ef8e37090115234d78f11ea1963899e435d1596d2da09b96915e19f9ccda5"
+golden_sha256  = "40d0fff0e02b635e59bf30950d40f449c953fde572142d1e6999206f9b8edf84"
 
 
 [tools]

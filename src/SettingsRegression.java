@@ -45,10 +45,11 @@ public class SettingsRegression extends PersistenceRegression {
         "clock_rearm_us","clock_lock_pulses","transpose_cv_period","transpose_cv_zero",
         "transpose_cv_hysteresis","chord_hold_scans","latch_state_hold_scans","octave_units"};
     static final int[] DEFAULTS={60,2048,4,250,5,123,0,2,300,200,484};
-    // The option cells, 16..26, and the top of each one's range.
+    // The option cells, 16..28, and the top of each one's range.
     static final String[] OPTIONS={"latching_arp","knob1","knob2","knob3","knob4","sequencer",
-        "clock_divide","pressure_fix","pressure_portamento","quantize_presets","portamento_in","alternate_tunings"};
-    static final int[] OPTION_MAX={1,2,4,1,2,1,1,1,1,1,1,1};
+        "clock_divide","pressure_fix","pressure_portamento","quantize_presets","portamento_in","alternate_tunings",
+        "rhythm_mode"};
+    static final int[] OPTION_MAX={1,2,4,1,2,1,1,1,1,1,1,1,1};
     static final int PARAMS=355;   // 32 cells, 16 live bytes, 80, 96, 3, 96, 32
     // Phase B: the knob dispatchers and latch helpers, and the caves they choose.
     static final long KB=0x8001fb80L, KBSEL=KB, KBK1=KB+0x20, KBRHY=KB+0x60, KBVIB=KB+0xa0;
@@ -378,8 +379,8 @@ public class SettingsRegression extends PersistenceRegression {
         check("an option past its range is ignored",r(MIRROR+2*17,2)==(was17==2?1:2));
         nrpn(18,4); check("knob 2 reaches factory, its top value",r(MIRROR+2*18,2)==4);
         nrpn(18,5); check("and not past it",r(MIRROR+2*18,2)==4);
-        nrpn(11,1); nrpn(28,1);
-        check("a reserved cell refuses everything but zero",r(MIRROR+2*11,2)==0&&r(MIRROR+2*28,2)==0);
+        nrpn(11,1); nrpn(29,1);
+        check("a reserved cell refuses everything but zero",r(MIRROR+2*11,2)==0&&r(MIRROR+2*29,2)==0);
         long period=r(MIRROR+20,2); nrpn(10,767);
         check("the period cell, 10, takes a value",r(MIRROR+20,2)==767);
         nrpn(10,2001); nrpn(10,99);
@@ -391,6 +392,10 @@ public class SettingsRegression extends PersistenceRegression {
         check("the tunings' switch, cell 27, takes the other value",r(MIRROR+2*27,2)==(was27==1?0:1));
         nrpn(27,2); check("and not past it",r(MIRROR+2*27,2)==(was27==1?0:1));
         nrpn(27,was27);
+        int was28=(int)r(MIRROR+2*28,2); nrpn(28,was28==1?0:1);
+        check("the rhythm editor's switch, cell 28, takes the other value",r(MIRROR+2*28,2)==(was28==1?0:1));
+        nrpn(28,2); check("and not past it",r(MIRROR+2*28,2)==(was28==1?0:1));
+        nrpn(28,was28);
         byte[] beforeLive=e.readMemory(toAddr(LIVE),16); nrpn(0x21,1); nrpn(0x2f,7);
         check("the live bytes are read-only over MIDI",Arrays.equals(beforeLive,e.readMemory(toAddr(LIVE),16)));
         // The pair: portamento needs the fix, on receive as on load.
@@ -1285,7 +1290,7 @@ public class SettingsRegression extends PersistenceRegression {
         for(int i=0;i<16;i++) if(r(LIVE+i,1)!=(r(MIRROR+2*(16+i),2)&0xff)) live=false;
         check("the live option bytes are cells 16..31 as booted",live);
         check("the blend latch starts at zero",r(BLEND,1)==0);
-        check("the reserved cells are zero, and cell 10 is the period",r(MIRROR+2*11,4)==0&&r(MIRROR+2*10,2)==num("octave_units",484)&&r(MIRROR+2*28,4)==0&&r(MIRROR+2*30,4)==0);
+        check("the reserved cells are zero, and cell 10 is the period",r(MIRROR+2*11,4)==0&&r(MIRROR+2*10,2)==num("octave_units",484)&&r(MIRROR+2*29,2)==0&&r(MIRROR+2*30,4)==0);
         check("nothing loaded: state clean, no slot, generation zero",
             r(STATE,1)==0&&r(STATE+1,1)==0xff&&r(STATE+4,4)==0);
         check("the pitch curve is the emitted one",
@@ -1354,7 +1359,7 @@ public class SettingsRegression extends PersistenceRegression {
         long[][] bad={{0,1,0xff},{4,2,1},{4,2,3},{6,2,0x299},{8,4,0},{0x10,2,0x1234},
             {0x20,2,0},{0x20,2,1025},{0x24,2,5},{0x2e,2,65},{0x60,2,0x1000},{0xfe,2,0x1000},
             {0x100,2,0x4000},{0x1c0,2,0},{0x1c4,2,keys},{0x248,2,33},
-            {0x34,2,0},{0x34,2,99},{0x34,2,2001},{0x36,2,1},{0x56,2,2},{0x58,2,1},{0x42,2,3},{0x44,2,5},{0x48,2,3}};   // cell 10 is the period, bounded 1..2000; 11 is reserved; cell 27 is the tunings' switch: 2 is out of range, 28 is reserved
+            {0x34,2,0},{0x34,2,99},{0x34,2,2001},{0x36,2,1},{0x56,2,2},{0x58,2,2},{0x5a,2,1},{0x42,2,3},{0x44,2,5},{0x48,2,3}};   // cell 10 is the period, bounded 1..2000; 11 is reserved; cells 27 and 28, the tunings' and the rhythm editor's switches: 2 is out of range; 29 is reserved
         for(long[] b:bad) {
             byte[] rec=good.clone();
             for(int i=0;i<b[1];i++) rec[(int)b[0]+i]=(byte)(b[2]>>>(8*(b[1]-1-i)));
