@@ -173,6 +173,9 @@ function optionsOf(body) {
     // option down.
     quantize_presets: tri(body.quantize_presets),
     portamento_in: oneOf(PORTAMENTO_IN, body.portamento_in),
+    // Added with the pads 1+3 rhythm editor.  Like the two above,
+    // 'unreported' is an older page, not the editor turned down.
+    rhythm_mode: tri(body.rhythm_mode),
   };
 }
 
@@ -228,7 +231,7 @@ async function record(request, env, context) {
     doubles: [point.arp, point.knobs, point.pressure, point.portamento,
               point.tunings, point.calibration,
               point.sequencer, point.clock_divide, point.pitch_offset, point.patterns,
-              point.quantize_presets, nth_today],
+              point.quantize_presets, nth_today, point.rhythm_mode],
   });
 
   // And the same thing where it can be read back without a credential.  One

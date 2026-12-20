@@ -93,6 +93,11 @@ var BUILDLIB = (function () {
         // carry a default and they have to agree.
         cfg.presets.quantize = !!want('quantize_presets', true);
 
+        // Same rule as tools/options.py: the pads 1+3 hold that edits the
+        // arpeggiator's step patterns from the keys.  Default OFF, as the
+        // config and tools/options.py have it.
+        cfg.arp.rhythm_mode = !!want('rhythm_mode', false);
+
         // Same rule as tools/options.py: the portamento jack either adds to
         // the knob's glide time (factory) or transposes the keyboard by
         // degrees of the selected tuning; the knob is untouched either way.
@@ -1250,11 +1255,11 @@ var BUILDLIB = (function () {
             // What the keyboard reports over MIDI as its firmware version;
             // tools/build.py derives the same number from the config.
             firmware_version_code: versionCode(GEN.version),
-            // The option cells, 16..27 of the settings mirror: the config's
+            // The option cells, 16..28 of the settings mirror: the config's
             // choices, as tools/build.py derives them from the same fields.
             latching_arp: 0, knob1: 0, knob2: 0, knob3: 0, knob4: 0, sequencer: 0,
             clock_divide: 0, pressure_fix: 0, pressure_portamento: 0, quantize_presets: 0,
-            portamento_in: 0,
+            portamento_in: 0, rhythm_mode: 0,
             // The jack transposer, as tools/build.py derives it: one period
             // per cv_volts_per_period of CV at 4095 counts over 20 V.
             transpose_cv_filter_shift: cfg.portamento_in.cv_filter_shift,
@@ -1337,7 +1342,8 @@ var BUILDLIB = (function () {
             pressure_portamento: !!cfg.portamento.pressure_blend,
             quantize_presets: !!cfg.presets.quantize,
             portamento_in: cfg.portamento_in.transpose ? 'transpose' : 'portamento',
-            alternate_tunings: (cfg._tunings || []).some(function (t) { return t !== 'factory'; })
+            alternate_tunings: (cfg._tunings || []).some(function (t) { return t !== 'factory'; }),
+            rhythm_mode: !!cfg.arp.rhythm_mode
         });
         Object.keys(cells).forEach(function (k) { numbers[k] = cells[k]; });
         var timing = cfg._timing_numbers || {};
@@ -1395,7 +1401,7 @@ var BUILDLIB = (function () {
         // Cell 10 since 2026-09-23: the period the octave controls step.
         ['octave_units', 484, 100, 2000]
     ];
-    // The option cells, 16..26 (docs/PLAN-SETTINGS-2.md): the page's own
+    // The option cells, 16..28 (docs/PLAN-SETTINGS-2.md): the page's own
     // option values in the page's order, the cell holding the index; the
     // default is the page's and config/218e.toml's.  A build bakes its
     // config's choices into the image the way it bakes a table, and the
@@ -1413,7 +1419,9 @@ var BUILDLIB = (function () {
         ['pressure_portamento', [false, true], true],
         ['quantize_presets', [false, true], true],
         ['portamento_in', ['portamento', 'transpose'], 'transpose'],
-        ['alternate_tunings', [false, true], false]
+        ['alternate_tunings', [false, true], false],
+        // Cell 28, appended so a record from before it reads as off.
+        ['rhythm_mode', [false, true], false]
     ];
     var SETTINGS_OPTION_CELL = 16;
     // Every cell: [name or null for a reserved one, default, low, high] -
@@ -1815,7 +1823,7 @@ var BUILDLIB = (function () {
                             arp_pattern_bank: 1, arp_pattern_len: 1, latching_arp: 1,
                             sequencer: 1, quantize_presets: 1, portamento_in: 1,
                             pressure_fix: 1, pressure_portamento: 1, clock_divide: 1,
-                            alternate_tunings: 1,
+                            alternate_tunings: 1, rhythm_mode: 1,
                             // And the record's own data, as tools/build.py: the
                             // keyboard bounds-checks it, the period included, so
                             // a record with other tables is right for the same code.
@@ -1931,7 +1939,7 @@ var BUILDLIB = (function () {
         'knob1', 'knob2', 'knob3', 'knob4',
         'latching_arp', 'sequencer', 'clock_divide',
         'pressure_fix', 'pressure_portamento',
-        'quantize_presets', 'portamento_transpose',
+        'quantize_presets', 'portamento_transpose', 'rhythm_mode',
         'slots', 'use_tunings',
         'numbers',
         'calibration', 'use_cal',

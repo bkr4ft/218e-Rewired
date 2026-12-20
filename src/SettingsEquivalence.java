@@ -170,7 +170,7 @@ public class SettingsEquivalence extends SettingsRegression {
                     else println("DIFFERS "+name+" from "+firstName+": booted "+spans(first[0],built[0])
                         +"; after a scan "+spans(first[1],built[1]));
                     println("PASS "+name+": built in, sent and laid boot the same RAM, live bytes "
-                        +HexFormat.of().formatHex(Arrays.copyOfRange(built[0],(int)LIVE,(int)LIVE+12)));
+                        +HexFormat.of().formatHex(Arrays.copyOfRange(built[0],(int)LIVE,(int)LIVE+13)));
                 } catch(Exception ex) { failures.add(ex.getMessage()); println(ex.getMessage()); }
             }
             if(!failures.isEmpty()) throw new Exception("SETTINGS EQUIVALENCE FAIL: "+failures);

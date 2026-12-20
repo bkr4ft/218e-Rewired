@@ -16,6 +16,7 @@ and the JavaScript toolchain underneath are all unchanged.
     volts_per_octave    = 1.2 / 1.0      pitch ramp scaling
     pitch_offset        = true/false     bottom key three semitones up / at 0 V
     quantize_presets    = true/false     preset voltages snap to the tuning when added to pitch
+    rhythm_mode         = true/false     pads 1+3 held edit the arp's step patterns from the keys
     portamento_in       = "portamento"/"transpose"  what the portamento jack does
     pressure_fix        = true/false     the reworked pressure path, or factory
     pressure_portamento = true/false     pitch follows relative pressure
@@ -347,6 +348,7 @@ OPTION_TYPES = {
     "volts_per_octave":    float,
     "pitch_offset":        bool,
     "quantize_presets":    bool,
+    "rhythm_mode":         bool,
     "portamento_in":       str,
     "pitch_correction":    (bool, str),
     "alternate_tunings":   (bool, list),
@@ -680,6 +682,18 @@ def expand(options: dict) -> dict:
     # agree or the parity matrix compares a Python build that read the
     # config against a browser build that fell back to something else.
     cfg["presets"]["quantize"] = bool(want("quantize_presets", True))
+
+    # 15. Rhythm edit mode ---------------------------------------------------
+    # Holding pads 1 and 3 for about a second arms an editor for the
+    # arpeggiator's step patterns on the keys: keys 1-16 toggle the steps of
+    # the selected slot, key 25 held with a key sets the pattern's length,
+    # key 29 held with a key picks slot 1-24, and pad 2 clears the slot.  The
+    # pattern then gates the arpeggiator whatever knob 2's role is.  An
+    # option cell like the others, so every cave is in every image and the
+    # live byte decides at boot.  Off is the default and the factory's: the
+    # hold never arms and knob 2's dispatch is its own.  The default has the
+    # same three homes as quantize_presets' and they have to agree.
+    cfg["arp"]["rhythm_mode"] = bool(want("rhythm_mode", False))
 
     # 14. The portamento jack ----------------------------------------------
     # "portamento" is the factory's: the CV adds to the knob's glide time.

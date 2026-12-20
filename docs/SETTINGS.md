@@ -66,7 +66,7 @@ take again under the new tuning.
 
 ## The options as cells
 
-Number cells 16..27 of the record are the option cells, one halfword each.
+Number cells 16..28 of the record are the option cells, one halfword each.
 The build writes its config's choices into them as the image's defaults,
 exactly as it bakes a table; `settings_defaults` writes all 32 cells.
 
@@ -84,6 +84,7 @@ exactly as it bakes a table; `settings_defaults` writes all 32 cells.
 | 25 | `0x6832` | `0x6d31` | `quantize_presets` | 0, 1 |
 | 26 | `0x6834` | `0x6d32` | `portamento_in` | 0 portamento, 1 transpose |
 | 27 | `0x6836` | `0x6d33` | `alternate_tunings` | 0 off, 1 on: whether any slot holds a scale; the page sets it |
+| 28 | `0x6838` | `0x6d34` | `rhythm_mode` | 0 off, 1 on: the pads 1+3 hold edits the arpeggiator's step patterns from the keys |
 
 **An option applies at boot.** `settings_boot` loads the record, then
 `option_boot` copies the low byte of cells 16..31 to the live option
@@ -129,6 +130,7 @@ sees the state it sees today when the gesture is not made:
 | `quantize_presets` | The preset adder's float-to-int is the factory's own again, so the voltage adds as it is, and the rotation is asked for zero degrees from the preset |
 | `portamento_in` = portamento | The transposer reads no jack (zero degrees from it) and the factory's glide-rate addend reads the jack again. The transposer's state word, whose shift the MIDI note conversion honours, is unseeded at every boot and recomputed by the first scan |
 | `alternate_tunings` | The per-scan applier word returns at once, so the slot LEDs and the transpose-mode byte stay the factory's; edit keys 27 and 28 replay the factory's transpose-mode and remote-enable toggles instead of selecting slots; the three remote-enable reads read the flag instead of zero |
+| `rhythm_mode` | The pads 1+3 hold never arms, so the keys never become the pattern editor; the pattern selector's dispatch goes straight to knob 2's own, so the arpeggiator's rhythm is whatever knob 2's role makes it |
 
 These differ from a build that never had the option. The factory's long
 hold on the arp switch no longer toggles polyphonic MIDI in any image (edit
@@ -175,7 +177,7 @@ Big-endian.
 | `0x010` | 2 | Image marker: the low 16 bits of `init_marker` |
 | `0x012` | 2 | `octave_units` the record was generated for; informational, cell 10 is what the keyboard reads |
 | `0x014` | 12 | Reserved, zero |
-| `0x020` | 64 | 32 numbers: the ten timing numbers, cell 10 the period, cells 16..27 the options (27 the tunings' switch), the rest zero |
+| `0x020` | 64 | 32 numbers: the ten timing numbers, cell 10 the period, cells 16..28 the options (27 the tunings' switch, 28 the rhythm editor), the rest zero |
 | `0x060` | 160 | `pitch_remap`, 80 halfwords; the 80th, E6, was a pad until 3.2 and is filled from 77 and 78 when a record leaves it zero |
 | `0x100` | 192 | Tuning slots 0..2, 32 halfwords each |
 | `0x1c0` | 8 | `tuning_period_keys`, 3 halfwords and a pad |

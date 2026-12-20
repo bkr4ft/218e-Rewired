@@ -1646,7 +1646,7 @@
                        knob4: 'knob 4', sequencer: 'the sequencer', clock_divide: 'the clock divider',
                        pressure_fix: 'the pressure fix', pressure_portamento: 'the pressure portamento',
                        quantize_presets: 'preset quantization', portamento_in: 'the portamento jack',
-                       alternate_tunings: 'the tuning slots' };
+                       alternate_tunings: 'the tuning slots', rhythm_mode: 'rhythm edit mode' };
         return names.map(function (n) { return labels[n] || n; }).join(', ');
     }
     if (kbdSelects().length) {
@@ -2442,7 +2442,8 @@
             volts_per_octave: vpo,
             pitch_offset: pitchOffset,
             quantize_presets: $('quantize_presets').checked,
-            portamento_in: $('portamento_transpose').checked ? 'transpose' : 'portamento'
+            portamento_in: $('portamento_transpose').checked ? 'transpose' : 'portamento',
+            rhythm_mode: $('rhythm_mode').checked
         };
         // The checkbox is the opt-in: off means factory everything, however
         // the slots are filled.  Trailing empty slots simply shorten the
@@ -2473,7 +2474,7 @@
     $('pressure_fix').addEventListener('change', syncPortamento);
     ['latching_arp', 'sequencer', 'clock_divide',
      'pressure_fix', 'pressure_portamento', 'quantize_presets',
-     'portamento_transpose']
+     'portamento_transpose', 'rhythm_mode']
         .forEach(function (id) {
             $(id).addEventListener('change', invalidate);
         });
@@ -2645,6 +2646,7 @@
                 : 'not in use - knob 2 is not on patterns'),
             'Sequencer: ' + (o.sequencer ? 'on' : 'off'),
             'Clock divider: ' + (o.clock_divide ? 'on' : 'off'),
+            'Rhythm edit mode: ' + (o.rhythm_mode ? 'on - hold pads 1 and 3' : 'off'),
             'Pressure: ' + (o.pressure_fix ? 'rewired' : 'factory') +
                 (o.pressure_portamento ? ', portamento' : ''),
             'Scaling: ' + o.volts_per_octave + ' V/octave',
@@ -2770,7 +2772,9 @@
             // set to do.  Both were on the page for a while before they
             // were counted, so a build using either was invisible here.
             quantize_presets: !!o.quantize_presets,
-            portamento_in: o.portamento_in
+            portamento_in: o.portamento_in,
+            // The pads 1+3 rhythm editor, a boolean like the rest.
+            rhythm_mode: !!o.rhythm_mode
         };
     }
     function report(id, r) {
@@ -3166,7 +3170,8 @@
     }
 
     var CHECKS = ['latching_arp', 'sequencer', 'clock_divide', 'pressure_fix',
-                  'pressure_portamento', 'quantize_presets', 'portamento_transpose'];
+                  'pressure_portamento', 'quantize_presets', 'portamento_transpose',
+                  'rhythm_mode'];
 
     // The scalar half - the part kept as deviations from the page's defaults.
     //

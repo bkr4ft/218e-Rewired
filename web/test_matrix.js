@@ -35,8 +35,10 @@ var ARGV = (typeof arguments !== 'undefined') ? Array.prototype.slice.call(argum
     [null, rows].forEach(function (cal) {
     // The preset quantiser rides on the tunings dimension: it reads the
     // live key table, so with and without a scale installed is the pair to
-    // cover, not its cross with every other flag.
-    [[0, false], [1, true], [2, false], [3, true]].forEach(function (nq) {
+    // cover, not its cross with every other flag.  The rhythm editor rides
+    // there too, on and off each with and without the quantiser: it is one
+    // option cell, which only its own value changes in the image.
+    [[0, false, false], [1, true, true], [2, false, true], [3, true, false]].forEach(function (nq) {
         var nt = nq[0];
         // kn stands in for the old remap switch: every knob at its default
         // role, or every knob on None.
@@ -44,7 +46,7 @@ var ARGV = (typeof arguments !== 'undefined') ? Array.prototype.slice.call(argum
                   knob1: kn ? 'order' : 'factory', knob2: kn ? 'spacing' : 'factory',
                   knob3: kn ? 'octaves' : 'factory', knob4: kn ? 'vibrato' : 'factory',
                   pressure_portamento: po, volts_per_octave: v, pitch_offset: vo[1],
-                  quantize_presets: nq[1],
+                  quantize_presets: nq[1], rhythm_mode: nq[2],
                   sequencer: sq[0], clock_divide: sq[1], persist: persist };
         // buildlib refuses persist = false unless the caller says it means
         // it.  This matrix is where the unsupported build is characterised.
@@ -56,7 +58,8 @@ var ARGV = (typeof arguments !== 'undefined') ? Array.prototype.slice.call(argum
                     ' persist=' + (persist ? 1 : 0) +
                     ' fix=' + (fx ? 1 : 0) + ' porta=' + (po ? 1 : 0) +
                     ' v=' + v + ' off=' + (vo[1] ? 1 : 0) +
-                    ' cal=' + (cal ? 1 : 0) + ' tun=' + nt + ' q=' + (nq[1] ? 1 : 0);
+                    ' cal=' + (cal ? 1 : 0) + ' tun=' + nt + ' q=' + (nq[1] ? 1 : 0) +
+                    ' rhy=' + (nq[2] ? 1 : 0);
         try {
             var r = WEBBUILD.build(o, factory);
             built++;
