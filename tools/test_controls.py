@@ -70,7 +70,10 @@ PROFILES: dict[str, dict] = {
     # Three patterns of different lengths, so a gate that wrapped at the
     # mask's width instead of the pattern's own would show.
     "patterns": {**OFFSET, **TRN, "knob2": '"patterns"', "quantize_presets": False,
-                 "arp_patterns": '["x...x...x...x...", "x.x.x.x.", ["xx..", 4]]'},
+                 "arp_patterns": '["x...x...x...x...", "x.x.x.x.", ["xx..", 4]]',
+                 # With the rhythm editor on, its slot gates the arp and
+                 # knob 2 picks nothing: the patterns role needs it off.
+                 "rhythm_mode": False},
     # The pads 1+3 rhythm editor on, over knob 2's spacing: the pattern
     # gates the arp whatever knob 2 does, so it is not the patterns role.
     "rhythm": {**OFFSET, **TRN, "rhythm_mode": True},
@@ -164,6 +167,11 @@ CHECKS: dict[str, tuple[str, ...]] = {
     "latchSaveDip": ('offset', 'roles', 'tuned', 'jack', 'swing', 'patterns', 'kbm', 'default'),
     "seqBareUnderPad4": ('offset', 'roles', 'tuned', 'jack', 'swing', 'patterns', 'kbm', 'default'),
     "knob4TrnDip": ('roles', 'tuned', 'lean', 'jack', 'swing', 'patterns'),
+    "rhythmUnused": ('rhythm', 'default'),
+    "rhythmEntry": ('rhythm', 'default'),
+    "rhythmKeys": ('rhythm', 'default'),
+    "rhythmEdits": ('rhythm', 'default'),
+    "rhythmOff": ('patterns',),
 }
 
 # Each check's emulation time under one configuration, in seconds, the most
@@ -243,6 +251,11 @@ SECONDS: dict[str, float] = {
     "latchSaveDip": 3.0,
     "seqBareUnderPad4": 1.0,
     "knob4TrnDip": 1.0,
+    "rhythmUnused": 2.0,
+    "rhythmEntry": 4.0,
+    "rhythmKeys": 5.0,
+    "rhythmEdits": 4.0,
+    "rhythmOff": 2.0,
 }
 JOB_SECONDS = 120.0
 

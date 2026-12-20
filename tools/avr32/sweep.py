@@ -41,7 +41,7 @@ VARIANTS: list[tuple[str, list[tuple[str, str]]]] = [
     ("one_volt",              [(r"^volts_per_octave = 1.2", "volts_per_octave = 1.0")]),
     ("offset",                [(r"^pitch_offset = false", "pitch_offset = true")]),
     ("quantize_presets_off",  [(r"^quantize_presets = true", "quantize_presets = false")]),
-    ("rhythm_mode_on",        [(r"^rhythm_mode = false", "rhythm_mode = true")]),
+    ("rhythm_mode_off",       [(r"^rhythm_mode = true", "rhythm_mode = false")]),
     ("pressure_off",          [(r"^pressure_fix = true", "pressure_fix = false"),
                                (r"^pressure_portamento = true", "pressure_portamento = false")]),
     ("portamento_off",        [(r"^pressure_portamento = true", "pressure_portamento = false")]),
@@ -283,9 +283,11 @@ def audit_call_pools(image_path) -> list[str]:
 # semitones, the curve its table was measured on.
 # And again for 3.3.1: a USB packet's padding kept from the parser, and a
 # system common message ending running status.
+# And again for rhythm edit mode: option cell 28, its caves at 0x80024600, and
+# the selector, note-on and housekeeping pool words through them.
 # Both assemblers must verify this pin.
 EXPECTED = {
-    "historical_config": "99021b68cd966f52b782027146ebfe565510b4fdb9bd960fb10f93ae75813c05",
+    "historical_config": "2d46d8be47a5f9a179e89f54ab2d233bbe06a282aadec6ee4eb9e68ed6517e2f",
 }
 
 

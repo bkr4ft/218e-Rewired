@@ -52,7 +52,7 @@ public class SettingsRegression extends PersistenceRegression {
     static final int[] OPTION_MAX={1,2,4,1,2,1,1,1,1,1,1,1,1};
     static final int PARAMS=355;   // 32 cells, 16 live bytes, 80, 96, 3, 96, 32
     // Phase B: the knob dispatchers and latch helpers, and the caves they choose.
-    static final long KB=0x8001fb80L, KBSEL=KB, KBK1=KB+0x20, KBRHY=KB+0x60, KBVIB=KB+0xa0;
+    static final long KB=0x8001fb80L, KBSEL=KB, KBK1=KB+0x20, KBRHY=KB+0x60, KBVIB=KB+0xa0, RMSEL=0x80024620L, RMBOOT=0x80024600L;
     static final long KBEARLY=KB+0xc0, KBLATE=KB+0xe0, KBL1=KB+0x100, KBL3=KB+0x130, BLEND=0x6d38;
     static final long BLENDSEL=0x8001a0a0L, ZONES=0x8001aec0L, FACTORYSEL=0x800029a8L, GATE=0x8001b050L;
     static final long RAND=0x80019df8L, GRID=0x8001ea00L, SWING=0x8001b100L, VIB=0x8001a350L;
@@ -725,10 +725,10 @@ public class SettingsRegression extends PersistenceRegression {
         check("knob 3 octaves: the latch takes the knob",r(0x60ea,2)==555);
         w(LIVE+3,1,1); e.writeRegister("R8",555); resolve(KBL3);
         check("knob 3 factory: the latch reads zero, which is the randomiser's deadzone",r(0x60ea,2)==0);
-        check("the pool words name the dispatchers: the selector's, the rhythm's, the vibrato call, knob 4 early and late, the gate's inner",
-            r(0x80002420L,4)==KBSEL&&r(0x80019d40L,4)==KBRHY&&r(0x8001a344L,4)==KBVIB
+        check("the pool words name the dispatchers: the selector's behind rhythm_select, the rhythm's, the vibrato call, knob 4 early and late, the gate's inner",
+            r(0x80002420L,4)==RMSEL&&r(RMSEL+0x1c,4)==KBSEL&&r(0x80019d40L,4)==KBRHY&&r(0x8001a344L,4)==KBVIB
             &&r(0x800051f0L,4)==KBEARLY&&r(0x8001aeb8L,4)==KBLATE&&r(0x8001b0fcL,4)==KBK1
-            &&(!seq||r(0x8001b434L,4)==KBSEL));
+            &&(!seq||r(0x8001b434L,4)==RMSEL));
         println("PASS knob roles: every cell value reaches its cave, and the latches follow the roles");
     }
     void latch() throws Exception {
@@ -1065,13 +1065,17 @@ public class SettingsRegression extends PersistenceRegression {
             r(NOTE_DROP,4)==(0xf01f0000L|(dropDisp&0xffffL))&&r(NPPOOL,4)==NP);
         // seq_restart_clear: called from seq_restart_init, zeroes the
         // sequencer's runtime and leaves its musical cells.
-        check("seq_restart_init's second word names seq_restart_clear",r(0x8001dfa4L,4)==SQC);
+        check("seq_restart_init's second word reaches seq_restart_clear through rhythm_boot",r(0x8001dfa4L,4)==RMBOOT&&r(RMBOOT+0x1c,4)==SQC);
+        for(int i=0;i<16;i++) w(0x6d60+i,1,0x5a); w(0x6d70,1,0x5a);
         w(0x613a,2,0x111); w(0x6142,2,0x222); w(0x614d,1,3); w(0x6154,2,0x333); w(0x6158,1,2); w(0x615f,1,7);
         w(0x6160,2,0x444); w(0x61e0,1,5); w(0x61e1,1,3); w(0x61e5,1,1); w(0x61e6,2,0x555); w(0x61ee,1,9);
         w(0x622e,2,2); w(0x6230,2,5); w(0x62e2,1,1); w(0x62e3,1,4); w(0x62e8,2,0x666); w(0x62f4,2,0x777); w(0x62fe,1,1); w(0x62ff,1,1);
         w(0x6500,2,0x888); w(0x6503,1,2); w(0x657a,2,0x999); w(0x657c,1,3); w(0x657e,1,8); w(0x6580,4,0xaaaaL); w(0x6584,2,0xbbb);
         w(0x6090,1,1); w(0x6091,1,4); w(0x6092,1,5); w(0x6600,2,0xccc);
-        call(SQC);
+        call(RMBOOT);
+        boolean rhythm=r(0x6d70,1)==0x5a;
+        for(int i=0;i<16;i++) rhythm&=r(0x6d60+i,1)==0;
+        check("rhythm_boot zeroes its sixteen bytes and no more",rhythm); w(0x6d70,1,0);
         check("seq_restart_clear zeroes the runtime: snapshot, flags, chord and mode, cursor, borrowed strip, countdown, stamps, preview, audition, lamps, latch shadow, the count the rebuild saw",
             r(0x6142,2)==0&&r(0x614d,1)==0&&r(0x6154,2)==0&&r(0x6158,1)==0&&r(0x615f,1)==0&&r(0x61e1,1)==0&&r(0x61e5,1)==0&&r(0x622e,2)==0&&r(0x6230,2)==0
             &&r(0x62e3,1)==0&&r(0x62e8,2)==0&&r(0x62fe,1)==0&&r(0x62ff,1)==0&&r(0x6500,2)==0&&r(0x6503,1)==0&&r(0x657c,1)==0&&r(0x657e,1)==0

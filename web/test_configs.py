@@ -263,9 +263,10 @@ CONFIGS = [
                              {"quantize_presets": False}),
     ("portamento_factory", [(r'^portamento_in = .*', 'portamento_in = "portamento"')],
                            {"portamento_in": "portamento"}),
-    # The rhythm editor's default is off, so on is the build worth comparing.
-    ("rhythm_mode_on",    [(r"^rhythm_mode = .*", "rhythm_mode = true")],
-                          {"rhythm_mode": True}),
+    # config/218e.toml turns the rhythm editor on, so off is the build worth
+    # comparing; run() gives every other row the config's setting.
+    ("rhythm_mode_off",   [(r"^rhythm_mode = .*", "rhythm_mode = false")],
+                          {"rhythm_mode": False}),
     ("tunings_one",       [(r"^alternate_tunings = false",
                             'alternate_tunings = ["tunings/12TET.scl"]')],
                           {"alternate_tunings": scala(["tunings/12TET.scl"])}),
@@ -665,6 +666,9 @@ def run(base: str, rows: list) -> str:
     images: dict[str, str] = {}
     for row in CONFIGS:
         name, edits, options = row[:3]
+        # Left out, rhythm_mode is off on the page and in tools/options.py,
+        # and on in the config every row starts from.
+        options = {"rhythm_mode": True, **options}
         internal = row[3] if len(row) > 3 else None
         cfg_path = prepare(base, name, edits)
         try:

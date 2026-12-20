@@ -363,7 +363,7 @@ public class AssemblePressureFix extends GhidraScript {
         // the selector goes through rhythm_select first, so the slot that
         // key 29 picked gates the arp whatever knob 2 does.
         long rmBoot = 0x80024600L, rmSel = 0x80024620L, rmGate = 0x80024640L;
-        long rmKey = 0x80024700L, rmEdit = 0x80024740L, rmScan = 0x80024840L, rmEnd = 0x80024a60L;
+        long rmKey = 0x80024700L, rmEdit = 0x80024740L, rmScan = 0x80024860L, rmEnd = 0x80024a80L;
         long arpSelector = block("rhythm_select") ? rmSel : kbSel;
 
         // The settings caves (docs/PLAN-SETTINGS.md, docs/PLAN-SETTINGS-2.md)
@@ -15701,10 +15701,14 @@ public class AssemblePressureFix extends GhidraScript {
         // the selector's argument; answers the selector's key, or -1 for a
         // rest, which the caller already treats as nothing held.  The step
         // cell at 0x6150 is the pattern gate's; the two never run together.
-        // A slot with length 0 is unused and every step sounds; a used slot
-        // with an empty mask is a silent bar.
-        long gHave = rmGate + 0x40, gA = rmGate + 0x50, gB = rmGate + 0x68;
-        long gShr = rmGate + 0x78, gBit = rmGate + 0x80, gHit = rmGate + 0x90;
+        // A slot with length 0 is unused and every step sounds; so is one of
+        // 32 steps with an empty mask, which is slot 1 of every image built
+        // without a pattern bank, and which arp_pattern_gate plays whole too:
+        // read as a silent bar it kept the arp silent from the first boot.
+        // Any other empty mask is a silent bar, and rhythm_edit and
+        // rhythm_scan keep a slot they empty off 32 steps.
+        long gUnused = rmGate + 0x38, gHave = rmGate + 0x50, gA = rmGate + 0x5c, gB = rmGate + 0x74;
+        long gShr = rmGate + 0x80, gBit = rmGate + 0x88, gHit = rmGate + 0x94;
         long gRest = rmGate + 0xa0, gPool = rmGate + 0xb8;
         begin(rmGate);
         emit("STM --SP,R0,R1,R2,R7,LR");
@@ -15722,7 +15726,12 @@ public class AssemblePressureFix extends GhidraScript {
         emit("ADD R10,R10,R8 << 0x1");
         emit("LD.UH R9,R10[0x0]");
         emit("CP.W R9,0x0");
+        emit(String.format("BR{eq} 0x%x", gUnused));
+        emit("CP.W R9,0x20");
         emit(String.format("BR{ne} 0x%x", gHave));
+        emit("CP.W R2,0x0");
+        emit(String.format("BR{ne} 0x%x", gHave));
+        padTo(gUnused);
         // Unused: the slot asked for takes over now, from its first step.
         emit("LD.UB R8,R1[0x4]");
         emit("ST.B R1[0x5],R8");
@@ -15771,10 +15780,16 @@ public class AssemblePressureFix extends GhidraScript {
         // rhythm_key: the note-on pool word.  In the mode a press goes to
         // rhythm_edit and no further - no note, no held count, no latch
         // toggle, no press-order entry, exactly what seq_noteon_mute does
-        // with the arp engaged, which the mode requires.  Otherwise the
-        // wrapper the pool word named before.  R8 and R9 kept, as
-        // seq_noteon_mute keeps them; R12 = the key, left alone.
-        long kPass = rmKey + 0x20, kDone = rmKey + 0x2c, kPool = rmKey + 0x38;
+        // with the arp engaged, which the mode requires.  And it goes back to
+        // the press handler's own return at 0x80005e80, not to the caller at
+        // 0x80005bc0: with the arp engaged and one note held the handler
+        // takes the press for the arp's first key and steps the arp at once
+        // (0x80005c10..0x80005c64), so over one latched note every edit
+        // would sound a step and move the pattern on.  0x80005bbc is the
+        // pool word's only caller.  Otherwise the wrapper the pool word
+        // named before.  R8 and R9 kept, as seq_noteon_mute keeps them; R12 =
+        // the key, left alone.
+        long kPass = rmKey + 0x24, kDone = rmKey + 0x2c, kPool = rmKey + 0x30;
         begin(rmKey);
         emit("STM --SP,R7,R8,R9,LR");
         emit("MOV R7,SP");
@@ -15787,16 +15802,19 @@ public class AssemblePressureFix extends GhidraScript {
         emit("CP.W R8,0x0");
         emit(String.format("BR{eq} 0x%x", kPass));
         emit(String.format("MCALL PC[0x%x]", kPool + 4));   // rhythm_edit
+        emit(String.format("LDDPC R8,0x%x", kPool + 8));
+        emit("ST.W R7[0x0],R8");        // the saved LR: the handler's return
         emit(String.format("RJMP 0x%x", kDone));
         padTo(kPass);
-        emit("LD.W R8,R7[0x4]");        // R8 and R9 as the caller had them
-        emit("LD.W R9,R7[0x8]");
+        emit("LD.W R8,R7[0x8]");        // R8 and R9 as the caller had them
+        emit("LD.W R9,R7[0x4]");
         emit(String.format("MCALL PC[0x%x]", kPool));       // the note-on as before
         padTo(kDone);
         emit("LDM SP++,R7,R8,R9,PC");
         padTo(kPool);
         word(block("seq_pitch") ? 0x8001b330L : 0x80018d00L);
         word(rmEdit);
+        word(0x80005e80L);              // the press handler's frame drop and return
         finish("rhythm_key", rmEdit);
 
         // rhythm_edit: R12 = the key pressed, 0..28.  Which parameter key
@@ -15805,9 +15823,9 @@ public class AssemblePressureFix extends GhidraScript {
         // a key whose press was swallowed still reads as held.  Keeps R10
         // to R12; R8 and R9 are rhythm_key's.
         long eLoop = rmEdit + 0x20, eNext = rmEdit + 0x40, ePdone = rmEdit + 0x48;
-        long eT1 = rmEdit + 0x80, eSh = rmEdit + 0x90, eShd = rmEdit + 0xa0;
-        long eParam = rmEdit + 0xb0, eP2 = rmEdit + 0xc8, eDirty = rmEdit + 0xd8;
-        long eOut = rmEdit + 0xe0;
+        long eT1 = rmEdit + 0x88, eSh = rmEdit + 0x98, eShd = rmEdit + 0xa4;
+        long eInit = rmEdit + 0x78, eParam = rmEdit + 0xb0, eP2 = rmEdit + 0xc8, eDirty = rmEdit + 0xd8;
+        long eMark = rmEdit + 0xfc, eOut = rmEdit + 0x104;
         begin(rmEdit);
         emit("STM --SP,R0,R1,R2,R7,R10,R11,R12,LR");
         emit("MOV R7,SP");
@@ -15835,18 +15853,26 @@ public class AssemblePressureFix extends GhidraScript {
         emit("LD.UB R9,R1[0x4]");       // the slot being edited
         emit("CP.W R2,0x0");
         emit(String.format("BR{ne} 0x%x", eParam));
-        // A step: keys 1-16.  An unused slot becomes 16 empty steps first.
+        // A step: keys 1-16.  An unused slot - length 0, or 32 steps with an
+        // empty mask - becomes 16 empty steps first.
         emit("CP.W R0,0x10");
         emit(String.format("BR{ge} 0x%x", eOut));
         emit("MOV R10,0x6a28");
         emit("ADD R10,R10,R9 << 0x1");
+        emit("MOV R11,0x69a8");
+        emit("ADD R11,R11,R9 << 0x2");
         emit("LD.UH R8,R10[0x0]");
         emit("CP.W R8,0x0");
+        emit(String.format("BR{eq} 0x%x", eInit));
+        emit("CP.W R8,0x20");
         emit(String.format("BR{ne} 0x%x", eT1));
+        emit("LD.W R8,R11[0x0]");
+        emit("CP.W R8,0x0");
+        emit(String.format("BR{ne} 0x%x", eT1));
+        padTo(eInit);
         emit("MOV R8,0x10");
         emit("ST.H R10[0x0],R8");
-        emit("MOV R10,0x69a8");
-        emit("ADD R10,R10,R9 << 0x2");
+        emit("MOV R10,R11");
         emit("MOV R8,0x0");
         emit("ST.H R10[0x0],R8");
         emit("ST.H R10[0x2],R8");
@@ -15883,6 +15909,21 @@ public class AssemblePressureFix extends GhidraScript {
         emit("ST.B R1[0x4],R0");
         emit(String.format("RJMP 0x%x", eOut));
         padTo(eDirty);
+        // The last step of a 32-step slot taken out: 16 silent steps, since
+        // 32 with an empty mask reads as unused.
+        emit("MOV R10,0x69a8");
+        emit("ADD R10,R10,R9 << 0x2");
+        emit("LD.W R8,R10[0x0]");
+        emit("CP.W R8,0x0");
+        emit(String.format("BR{ne} 0x%x", eMark));
+        emit("MOV R10,0x6a28");
+        emit("ADD R10,R10,R9 << 0x1");
+        emit("LD.UH R8,R10[0x0]");
+        emit("CP.W R8,0x20");
+        emit(String.format("BR{ne} 0x%x", eMark));
+        emit("MOV R8,0x10");
+        emit("ST.H R10[0x0],R8");
+        padTo(eMark);
         emit("MOV R8,0x1");
         emit("ST.B R1[0x9],R8");
         padTo(eOut);
@@ -16046,8 +16087,11 @@ public class AssemblePressureFix extends GhidraScript {
         emit("ADD R10,R10,R9 << 0x1");
         emit("LD.UH R8,R10[0x0]");
         emit("CP.W R8,0x0");
+        emit(String.format("BR{eq} 0x%x", sClr + 0x24));
+        emit("CP.W R8,0x20");
         emit(String.format("BR{ne} 0x%x", sClr + 0x28));
-        emit("MOV R8,0x10");            // a cleared unused slot is 16 silent steps
+        padTo(sClr + 0x24);
+        emit("MOV R8,0x10");            // a cleared unused or 32-step slot is 16 silent steps
         emit("ST.H R10[0x0],R8");
         padTo(sClr + 0x28);
         emit("MOV R8,0x1");

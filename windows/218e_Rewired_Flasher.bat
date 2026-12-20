@@ -27,11 +27,11 @@ REM instrument leave DFU.  Buchla's own ProgramLEM218.bat does none of those and
 REM flashes whatever .hex it finds first, which is why this is a separate
 REM script.
 
-SET "EXPECTED_SHA256=40d0fff0e02b635e59bf30950d40f449c953fde572142d1e6999206f9b8edf84"
+SET "EXPECTED_SHA256=7c072fc1fba85821bd87610e222c9200abe674962918ced5d6c5710267160697"
 REM Buchla's own v36.9 image.  Recognised so that going back to stock is an
 REM offered choice rather than something to be identified by hand.
 SET "FACTORY_SHA256=565f2d0c3466edfd13ddc1626cb7a74204723ff3a01f65eac34a9db99901dd47"
-SET "FIRMWARE_VERSION=Rewired 3.3.1 (40d0fff0)"
+SET "FIRMWARE_VERSION=Rewired 3.3.1 (7c072fc1)"
 REM What this flasher itself was stamped with.  FIRMWARE_VERSION is rewritten
 REM for whichever image is chosen, so by the time anything reaches the log it
 REM no longer says which flasher wrote it.

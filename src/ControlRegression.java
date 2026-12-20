@@ -11,6 +11,9 @@ public class ControlRegression extends SequenceEditRegression {
     // Instructions executed, for the scan-budget figures below: counted in
     // step(), reset by whoever measures.
     long steps;
+    // Arp steps the key handler or the clock asked for (0x8000210c with
+    // R12 0xffff).
+    int arpSteps;
     long rawBase=Long.MIN_VALUE, rawTarget=Long.MIN_VALUE;
     // Every note-on sent on MIDI port 1 (0x80007de8, R12 the note), in
     // order.  The arp step sends one for each note it sounds, a sequencer
@@ -46,6 +49,7 @@ public class ControlRegression extends SequenceEditRegression {
         // overwrites before it returns, so they are caught here.
         if(pc()==0x80006478L) rawBase=(int)reg("R8");
         if(pc()==0x80006488L) rawTarget=(int)reg("R8");
+        if(pc()==0x8000210cL&&reg("R12")==0xffff) arpSteps++;
         if(pc()==0x80007de8L) { midiOn.add((int)(reg("R12")&0xff)); midiVel.add((int)(reg("R11")&0xff)); }
         // These helpers only update LED RAM. Execute them too, so a changed
         // call chain cannot accidentally rely on the peripheral stub's ABI.
@@ -2901,9 +2905,9 @@ public class ControlRegression extends SequenceEditRegression {
         // Keys held, or the real selector answers -1 to a hit and a hit
         // cannot be told from a rest.
         orderFixture(0,0,4,9,14);
-        check("the factory selector pool names the dispatcher, and knob 2's live byte says patterns",
-            r(0x80002420L,4)==KBSEL&&r(0x6d2a,1)==3);
-        check("and the sequencer reaches the same one",r(0x8001b434L,4)==KBSEL);
+        check("the factory selector pool reaches the dispatcher through rhythm_select, its option off, and knob 2's live byte says patterns",
+            r(0x80002420L,4)==RMSEL&&r(RMSEL+0x1c,4)==KBSEL&&r(0x6d34,1)==0&&r(0x6d2a,1)==3);
+        check("and the sequencer reaches the same one",r(0x8001b434L,4)==RMSEL);
         // The gate hands a hit to the real selector through its own pool
         // word; with nothing held that selector answers -1 too, and a hit
         // could not be told from a rest.
@@ -2936,6 +2940,188 @@ public class ControlRegression extends SequenceEditRegression {
         check("some pattern in the bank has a rest to check",rest>=0);
         println("PASS knob 2 as patterns: "+reached.size()+" patterns walked, each"
             +" against the mask and length the image carries");
+    }
+    // Rhythm edit mode (docs/RHYTHM.md): the pads 1 + 3 hold, the keys as
+    // steps, lengths and slots, and the gate in front of the selector.
+    static final long RMSEL=0x80024620L, RMKEY=0x80024700L, RM=0x6d60L, RMBANK=0x69a8L, RMLEN=0x6a28L;
+    long slotMask(int slot) { return r(RMBANK+4*slot,2)|(r(RMBANK+4*slot+2,2)<<16); }
+    long slotLength(int slot) { return r(RMLEN+2*slot,2); }
+    void slot(int slot,int length,long mask) {
+        w(RMBANK+4*slot,2,mask&0xffff); w(RMBANK+4*slot+2,2,mask>>>16); w(RMLEN+2*slot,2,length);
+    }
+    void scans(int n) throws Exception { for(int i=0;i<n;i++) controlScan(); }
+    void liftPads() throws Exception { for(int p=0;p<4;p++) liftPad(p); controlScan(); }
+    // The chord held for n scans, through the factory's own press handler,
+    // so the presses select pads 1 and 3 as they do on the instrument.
+    void chord(int n) throws Exception { pressPad(0); pressPad(2); scans(n); }
+    void tapKey(int k) throws Exception { touchOn(k); touchOff(k); }
+    // Sequence stopped, the arp at the position, the octave on pad 2, and
+    // the keys latched or held by real touches.
+    void rhythmFixture(int position,int... keys) throws Exception {
+        setup(0,false,position); command(1); command(1); latchFixture(); octavePad(1); controlScan();
+        for(int k:keys) { touchOn(k); if(position==1) touchOff(k); }
+        w(S+0x34d,1,255); w(S+0x30a,2,40); w(S+0x2fc,2,0); controlScan();
+        check("fixture holds its keys, the mode off",r(S+0x21a,1)==keys.length&&r(RM,1)==0);
+    }
+    void enterRhythm() throws Exception {
+        chord((int)r(0x6810,2)); check("the chord enters the mode",r(RM,1)==1); liftPads();
+    }
+    // n answers of the selector the factory's pool word names, x a hit and
+    // . a rest; every hit is the key the selector behind the gate answers.
+    String gate(int n) throws Exception {
+        StringBuilder out=new StringBuilder();
+        for(int i=0;i<n;i++) {
+            e.writeRegister("R12",S+0x21b); int key=(int)call(KBSEL);
+            e.writeRegister("R12",S+0x21b); int got=(int)call(r(0x80002420L,4));
+            check("a hit answers the selector's key: "+got+", selector "+key,key!=-1&&(got==-1||got==key));
+            out.append(got==-1?'.':'x');
+        }
+        return out.toString();
+    }
+    // n beats of the external clock through the real arp step: x where a
+    // note-on went out.
+    String beats(int n) throws Exception {
+        StringBuilder out=new StringBuilder();
+        for(int i=0;i<n;i++) { midiOn.clear(); externalBeat(); out.append(midiOn.isEmpty()?'.':'x'); }
+        return out.toString();
+    }
+    // A slot nobody has edited plays every step.  An image built without a
+    // pattern bank boots slot 1 at 32 steps with an empty mask, and the
+    // other slots at length 0: neither may silence the arp.
+    void rhythmUnused() throws Exception {
+        rhythmFixture(1,4,9);
+        check("the option is live and both selector pools name rhythm_select",
+            r(0x6d34,1)==1&&r(0x80002420L,4)==RMSEL&&(!seq||r(0x8001b434L,4)==RMSEL));
+        check("slot 1 boots as the bank of an image built without patterns: length "+slotLength(0),slotLength(0)==32&&slotMask(0)==0);
+        String all="x".repeat(40), got=gate(40);
+        check("the slot the image boots plays every step: "+got,got.equals(all));
+        got=beats(6); check("and the arp sounds on every beat: "+got,got.equals("xxxxxx"));
+        slot(0,0,0); got=gate(40);
+        check("a slot of length 0 plays every step: "+got,got.equals(all));
+        println("PASS an unused rhythm slot, as booted or of length 0, plays every step");
+    }
+    void rhythmEntry() throws Exception {
+        rhythmFixture(1,4,9);
+        int hold=(int)r(0x6810,2);
+        chord(hold-1); check("one scan short of the hold nothing has entered",r(RM,1)==0);
+        scans(1); check("chord_hold_scans enters the mode",r(RM,1)==1);
+        check("and the pads stand where they did before the chord",r(S+0x2ef,1)==1||r(RM+6,1)==1);
+        scans(2*hold); check("one hold is one toggle",r(RM,1)==1);
+        liftPads(); check("the octave is the one from before the chord",r(S+0x2ef,1)==1);
+        pressPad(3); scans(2); check("a pad press in the mode moves no octave",r(S+0x2ef,1)==1); liftPads();
+        // Leaving with nothing changed commits nothing.
+        chord(hold); check("the same hold leaves",r(RM,1)==0);
+        check("and an unchanged bank asks for no commit",r(0x6a70,1)==0&&r(RM+9,1)==0); liftPads();
+        // A third pad joining forgets the hold; the count starts over.
+        for(int third:new int[]{1,3}) {
+            rhythmFixture(1,4); chord(hold-1); w(0x46f0+third,1,2); scans(hold+4);
+            check("a third pad joining, "+(third+1)+": nothing enters",r(RM,1)==0&&r(RM+2,2)==0);
+        }
+        rhythmFixture(0); chord(2*hold); check("not with the arp off",r(RM,1)==0);
+        rhythmFixture(1,4); w(S+0x39,1,1); chord(2*hold); check("not in edit mode",r(RM,1)==0);
+        rhythmFixture(1,4);
+        if(seq) { command(0); check("fixture records",r(0x6158,1)==1); chord(2*hold); check("not while the sequencer records",r(RM,1)==0); }
+        rhythmFixture(2,4); chord(hold); check("in the regular arp position too",r(RM,1)==1); liftPads();
+        arp(0); controlScan(); check("the arp switched off ends it",r(RM,1)==0);
+        println("PASS pads 1 + 3 held "+hold+" scans enter and leave rhythm edit mode, alone, with the arp engaged");
+    }
+    // In the mode a press is an edit and nothing else: no note, no held
+    // count, no MIDI, and no arp step.  The factory's press handler steps
+    // the arp at once when one note is held after its note-on, so the single
+    // latched note is the case that matters.
+    void rhythmKeys() throws Exception {
+        for(int position:new int[]{1,2}) for(int[] held:new int[][]{{},{4},{4,9}}) {
+            String at=" (position "+position+", "+held.length+" held)";
+            rhythmFixture(position,held); enterRhythm();
+            byte[] flags=e.readMemory(toAddr(S+0x21b),29);
+            long count=r(S+0x21a,1), fingers=r(S+0x238,1), last=r(S+0x256,1);
+            w(0x6150,2,0); midiOn.clear(); arpSteps=0;
+            touchOn(6);
+            check("the touch flag follows the finger"+at,r(S+0x239+6,1)==1&&r(S+0x238,1)==fingers+1);
+            check("the press reaches no note"+at,r(S+0x21a,1)==count
+                &&Arrays.equals(flags,e.readMemory(toAddr(S+0x21b),29))&&midiOn.isEmpty());
+            check("nor steps the arp: "+arpSteps+" steps, step cell "+r(0x6150,2)+at,arpSteps==0&&r(0x6150,2)==0);
+            check("nor becomes the last key played"+at,r(S+0x256,1)==last);
+            check("it toggles step 7 of slot 1, sixteen steps long: "+Long.toHexString(slotMask(0))+" "+slotLength(0)+at,
+                slotMask(0)==0x40&&slotLength(0)==16&&r(RM+9,1)==1);
+            touchOff(6);
+            check("the lift leaves nothing stuck"+at,r(S+0x239+6,1)==0&&r(S+0x238,1)==fingers&&r(S+0x21a,1)==count
+                &&Arrays.equals(flags,e.readMemory(toAddr(S+0x21b),29)));
+            tapKey(0); tapKey(15); check("steps 1 and 16"+at,slotMask(0)==0x8041);
+            tapKey(6); check("a second press clears the step"+at,slotMask(0)==0x8001);
+            tapKey(16); tapKey(23); tapKey(26);
+            check("the keys past 16 alone do nothing"+at,slotMask(0)==0x8001&&slotLength(0)==16&&r(RM+4,1)==0);
+            // Held across the way out, a swallowed press still ends clean.
+            touchOn(3); chord((int)r(0x6810,2)); check("leaving"+at,r(RM,1)==0);
+            w(0x6a70,1,0); liftPads();      // SettingsRegression runs the commit; this harness has no settings page to write
+            touchOff(3);
+            check("a key held through the exit lifts clean"+at,r(S+0x21a,1)==count&&r(S+0x238,1)==fingers
+                &&Arrays.equals(flags,e.readMemory(toAddr(S+0x21b),29)));
+            touchOn(11); check("and out of the mode the keys play again"+at,r(S+0x21b+11,1)==1&&r(S+0x21a,1)==count+1);
+        }
+        // Out of the mode rhythm_key hands the note-on the caller's registers.
+        rhythmFixture(1);
+        e.writeRegister("SP",0x7800); e.writeRegister("LR",0x100);
+        e.writeRegister("R8",0x1234); e.writeRegister("R9",0x5678); e.writeRegister("R12",9); jump(RMKEY);
+        long next=r(RMKEY+0x30,4);
+        check("rhythm_key's pool names the note-on from before",next==0x8001b330L);
+        for(int i=0;i<60&&pc()!=next;i++) step();
+        check("the note-on gets the key and the caller's R8 and R9: "+Long.toHexString(reg("R8"))+" "+Long.toHexString(reg("R9")),
+            pc()==next&&reg("R12")==9&&reg("R8")==0x1234&&reg("R9")==0x5678);
+        println("PASS a press in rhythm edit mode edits a step and plays, counts and steps nothing, held 0, 1 or 2, both arp positions");
+    }
+    void rhythmEdits() throws Exception {
+        rhythmFixture(1,4,9); enterRhythm();
+        tapKey(0); tapKey(3); tapKey(5);
+        touchOn(24);
+        for(int n:new int[]{0,15,23,7}) { tapKey(n); check("key 25 held with key "+(n+1)+": length "+slotLength(0),slotLength(0)==n+1); }
+        check("and the steps are left alone",slotMask(0)==0x29); touchOff(24);
+        w(0x6150,2,0); String got=gate(16);
+        check("the slot plays its steps and wraps at its length: "+got,got.equals("x..x.x..x..x.x.."));
+        got=beats(8); check("and so does the arp, beat by beat: "+got,got.equals("x..x.x.."));
+        // Key 29 picks the slot: edited at once, played from the wrap.
+        slot(2,4,0x3);
+        got=gate(3); touchOn(28); tapKey(2); touchOff(28);
+        check("key 29 held with key 3 edits slot 3, slot 1 playing on",r(RM+4,1)==2&&r(RM+5,1)==0);
+        got+=gate(13);
+        check("slot 1 finishes its bar before slot 3 starts: "+got,got.equals("x..x.x..xx..xx..")&&r(RM+5,1)==2);
+        tapKey(2); check("the keys edit slot 3 now",slotMask(2)==0x7&&slotMask(0)==0x29);
+        touchOn(28); tapKey(23); touchOff(28); check("key 24 is slot 24",r(RM+4,1)==23);
+        gate(4); got=gate(5); check("an unused slot plays every step: "+got,got.equals("xxxxx")&&r(RM+5,1)==23);
+        // Pad 2 clears the slot being edited to a silent bar.
+        touchOn(28); tapKey(2); touchOff(28);
+        pressPad(1); controlScan(); check("pad 2 clears the slot, its length kept",slotMask(2)==0&&slotLength(2)==4&&slotMask(0)==0x29);
+        tapKey(1); scans(4); check("once per press",slotMask(2)==2); tapKey(1); liftPads();
+        gate(1); got=gate(8); check("a cleared slot is a silent bar: "+got,got.equals("........"));
+        // A 32-step slot, as a pattern bank carries, emptied by pad 2 or by
+        // its last step, is a silent bar too and not an unused slot.
+        for(boolean pad:new boolean[]{true,false}) {
+            slot(2,32,pad?0x80000001L:1); w(0x6150,2,0);
+            if(pad) { pressPad(1); controlScan(); liftPads(); } else tapKey(0);
+            got=gate(40); check("a 32-step slot emptied by "+(pad?"pad 2":"its last step")+" is silent: "+got,got.equals(".".repeat(40)));
+        }
+        tapKey(0); check("and takes steps again",slotMask(2)==1);
+        // A 32-step pattern with steps left keeps its length.
+        slot(2,32,0x80000001L); tapKey(1); check("a step edit keeps a 32-step pattern's length",slotLength(2)==32&&slotMask(2)==0x80000003L);
+        chord((int)r(0x6810,2));
+        check("leaving with the bank changed asks for the commit: request "+r(0x6a70,1),r(RM,1)==0&&r(0x6a70,1)==1&&r(RM+9,1)==0);
+        println("PASS rhythm edits: length, slot at the wrap, clear, unused and emptied slots, and the commit on the way out");
+    }
+    // With the option off the mode cannot be reached, and the selector and
+    // the note-on are the ones from before.
+    void rhythmOff() throws Exception {
+        rhythmFixture(1);
+        check("the option is off",r(0x6d34,1)==0);
+        byte[] bank=e.readMemory(toAddr(RMBANK),0xc0);
+        chord(3*(int)r(0x6810,2)); check("the chord enters nothing and counts nothing",r(RM,4)==0&&r(RM+4,4)==0&&r(RM+8,4)==0);
+        liftPads(); check("and the chord's last pad stands, as the factory selects it",r(S+0x2ef,1)==2);
+        touchOn(4); check("a press is a note",r(S+0x21a,1)==1&&r(S+0x21b+4,1)==1); touchOff(4);
+        check("the bank is untouched",Arrays.equals(bank,e.readMemory(toAddr(RMBANK),0xc0)));
+        e.writeRegister("SP",0x7800); e.writeRegister("LR",0x100); e.writeRegister("R12",0x377b); jump(r(0x80002420L,4));
+        for(int i=0;i<20&&pc()!=KBSEL;i++) step();
+        check("the selector pool reaches knob_selector_dispatch with the argument whole",
+            pc()==KBSEL&&reg("R12")==0x377b&&reg("SP")==0x7800&&reg("LR")==0x100);
+        println("PASS rhythm_mode off: the chord, the keys and the selector as before");
     }
     void quantizedRhythm() throws Exception {
         fresh();
@@ -5270,7 +5456,8 @@ public class ControlRegression extends SequenceEditRegression {
         "tunedNotes","midiNoteOffs","blendSign","latchedUnderThePeriod","anchoredBottomKey","glideUnderZero",
         "reloadedRotation","gainPairOff","randomOctaveFloor","blendClampOnce","blendCarriedOffset",
         "rebaseSentinel","midiUnderTheFloor","auditionPin","presetDegreesRounded","glideCeiling","padFlipLands","floorAnchorHandover","transposedFloorAnchor",
-        "padOctaveMode","midiPressure","seqChordDip","latchStateDip","seqHoldDip","presetEditDip","latchSaveDip","seqBareUnderPad4","knob4TrnDip"};
+        "padOctaveMode","midiPressure","seqChordDip","latchStateDip","seqHoldDip","presetEditDip","latchSaveDip","seqBareUnderPad4","knob4TrnDip",
+        "rhythmUnused","rhythmEntry","rhythmKeys","rhythmEdits","rhythmOff"};
     String knob2="spacing";
     // The mirror as this run's configuration booted it: the settings record
     // laid for it, or the image's own defaults.  Where a check used to read
@@ -5309,6 +5496,9 @@ public class ControlRegression extends SequenceEditRegression {
             case "retainedStartup": return lean?null:"needs the lean switches off";
             case "quantizedRhythm": return gridRhythm?null:"needs knob 2 on quantized";
             case "swingRhythm": return knob2.equals("swing")?null:"needs knob 2 on swing";
+            case "rhythmUnused": case "rhythmEntry": case "rhythmKeys": case "rhythmEdits":
+                return r(0x6d34,1)!=0&&!lean?null:"needs the rhythm editor and the latching arp";
+            case "rhythmOff": return r(0x6d34,1)==0?null:"needs the rhythm editor off";
             case "patternGate": return knob2.equals("patterns")?null:"needs knob 2 on patterns";
             case "periodCell": case "residue":
                 // One session with every option on: the shipped roles.
